@@ -550,6 +550,6 @@ end
 
 function ns:Print(msg)
     if DEFAULT_CHAT_FRAME then
-        DEFAULT_CHAT_FRAME:AddMessage("|cFFFFD100[CH战斗提示]|r " .. tostring(msg))
+        DEFAULT_CHAT_FRAME:AddMessage("|cFFFFD100[CH 战斗文字]|r " .. tostring(msg))
     end
 end

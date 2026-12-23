@@ -75,7 +75,7 @@ function ns:InitMinimapButton()
 
     btn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:SetText("|cFFFFD100CH战斗提示|r v" .. ns.version)
+        GameTooltip:SetText("|cFFFFD100CH 战斗文字|r v" .. ns.version)
         GameTooltip:AddLine("左键：打开中文设置面板", 1, 1, 1)
         GameTooltip:AddLine("右键：解锁 / 锁定轨道拖动", 1, 1, 1)
         GameTooltip:AddLine("Shift + 左键：显示 / 隐藏战斗信息流", 1, 1, 1)

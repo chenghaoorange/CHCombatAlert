@@ -74,7 +74,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.pkg.outputs.tag }}
-          name: "CH战斗提示 (CHCombatAlert) ${{ steps.pkg.outputs.tag }}"
+          name: "CH 战斗文字 / CH Combat Text (CHCT) ${{ steps.pkg.outputs.tag }}"
           body_path: CHANGELOG.md
           files: ${{ steps.pkg.outputs.zip_name }}
           make_latest: true

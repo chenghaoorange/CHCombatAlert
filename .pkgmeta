@@ -6,6 +6,7 @@ manual-changelog:
 
 ignore:
   - curseforge_logo.png
+  - showcase_banner.png
   - .github
   - .gitignore
   - deploy.ps1

@@ -1,4 +1,4 @@
-# CH战斗提示 / CH Combat Text (CHCT) v2.5.0
+# CH 战斗文字 / CH Combat Text (CHCT) v2.5.0
 
 深度融合 **NameplateSCT**、**ClassicFCT**、**MSBT**、**Parrot 2** 与 **ForeverCombatText** 设计精髓的全中文魔兽世界滚动战斗文字与实战提醒插件（专为 WoW Forever `16001` 受限环境与 Secret Value 机制深度优化）。
 
