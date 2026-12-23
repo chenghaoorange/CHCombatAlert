@@ -1,0 +1,91 @@
+name: CI & Auto Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: '手动发布版本号（例如 v2.5.0，留空则仅执行语法检查与构建测试）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate Lua 5.1 syntax & TOC files
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.1 zip
+          echo "=== Checking Lua 5.1 Syntax ==="
+          for f in *.lua; do
+            luac5.1 -p "$f"
+            echo "Syntax OK: $f"
+          done
+          echo "=== Checking TOC File References ==="
+          grep -E '\.lua$' CHCombatAlert.toc | tr -d '\r' | while read -r lua_file; do
+            if [ ! -f "$lua_file" ]; then
+              echo "ERROR: Missing file referenced in TOC: $lua_file"
+              exit 1
+            fi
+          done
+          echo "All TOC references verified."
+
+      - name: Package WoW AddOn Zip
+        id: pkg
+        run: |
+          RAW_TAG="${{ github.event.inputs.tag_name }}"
+          if [ -z "$RAW_TAG" ]; then
+            if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+              RAW_TAG="${GITHUB_REF#refs/tags/}"
+            else
+              VER=$(grep -E '^## Version:' CHCombatAlert.toc | sed 's/## Version:[[:space:]]*//' | tr -d '\r')
+              RAW_TAG="v${VER}"
+            fi
+          fi
+          mkdir -p dist/CHCombatAlert
+          cp CHCombatAlert.toc *.lua README.md CHANGELOG.md dist/CHCombatAlert/
+          ZIP_NAME="CHCombatAlert-${RAW_TAG}.zip"
+          (cd dist && zip -r "../${ZIP_NAME}" CHCombatAlert)
+          echo "tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
+          echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
+          ls -lh "${ZIP_NAME}"
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pkg.outputs.zip_name }}
+          path: ${{ steps.pkg.outputs.zip_name }}
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pkg.outputs.tag }}
+          name: "CH战斗提示 (CHCombatAlert) ${{ steps.pkg.outputs.tag }}"
+          body_path: CHANGELOG.md
+          files: ${{ steps.pkg.outputs.zip_name }}
+          make_latest: true
+
+      - name: Optional Upload to CurseForge
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name != '')
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        run: |
+          if [ -n "$CF_API_KEY" ] && grep -q '^## X-Curse-Project-ID:' CHCombatAlert.toc; then
+            curl -s https://raw.githubusercontent.com/BigWigsMods/packager/v2/release.sh | bash
+          else
+            echo "CurseForge secret (CF_API_KEY) or X-Curse-Project-ID not configured yet; skipping CurseForge upload."
+          fi
