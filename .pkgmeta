@@ -5,6 +5,7 @@ manual-changelog:
   markup-type: markdown
 
 ignore:
+  - curseforge_logo.png
   - .github
   - .gitignore
   - deploy.ps1
