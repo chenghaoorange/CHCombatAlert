@@ -12,11 +12,9 @@ local tabPages = {}
 local activeTab = 1
 local controls = {}
 
--- 提前注册斜杠命令，确保任何情况下都绝对可用
-SLASH_CHCOMBATALERT1 = "/chca"
-SLASH_CHCOMBATALERT2 = "/fsct"
-SLASH_CHCOMBATALERT3 = "/jdzd"
-SlashCmdList["CHCOMBATALERT"] = function(msg)
+-- 提前注册唯一统一斜杠命令 /chct
+SLASH_CHCT1 = "/chct"
+SlashCmdList["CHCT"] = function(msg)
     msg = (msg or ""):lower():match("^%s*(.-)%s*$")
     if msg == "lock" or msg == "unlock" or msg == "move" then
         local unlocked = not ns:AreTracksUnlocked()
@@ -538,7 +536,7 @@ function ns:InitOptions()
     local footer = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     footer:SetPoint("BOTTOM", panel, "BOTTOM", 0, 7)
     footer:SetTextColor(0.60, 0.62, 0.70)
-    footer:SetText("命令：/chca (/fsct) 设置  ·  /chca lock 解锁轨道  ·  /chca test 实景演示  ·  /chca feed 信息流")
+    footer:SetText("命令：/chct 设置  ·  /chct lock 解锁轨道  ·  /chct test 实景演示  ·  /chct feed 信息流")
 
     table.insert(UISpecialFrames, "CHCombatAlert_OptionsFrame")
     SelectTab(1)
@@ -548,21 +546,21 @@ function ns:InitOptions()
             local stub = CreateFrame("Frame")
             local tip = stub:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
             tip:SetPoint("TOPLEFT", 16, -16)
-            tip:SetText("|cFFFFD100CH战斗提示 (CHCombatAlert) v" .. ns.version .. "|r")
+            tip:SetText("|cFFFFD100CH战斗提示 / CH Combat Text (CHCT) v" .. ns.version .. "|r")
             local openBtn = CreateFrame("Button", nil, stub, "UIPanelButtonTemplate")
             openBtn:SetSize(180, 32)
             openBtn:SetPoint("TOPLEFT", tip, "BOTTOMLEFT", 0, -16)
-            openBtn:SetText("打开设置面板 (/chca)")
+            openBtn:SetText("打开设置面板 (/chct)")
             openBtn:SetScript("OnClick", function() ns:ToggleOptions() end)
-            local category = Settings.RegisterCanvasLayoutCategory(stub, "CH战斗提示")
+            local category = Settings.RegisterCanvasLayoutCategory(stub, "CH战斗提示 (CHCT)")
             Settings.RegisterAddOnCategory(category)
         elseif InterfaceOptions_AddCategory then
             local stub = CreateFrame("Frame")
-            stub.name = "CH战斗提示"
+            stub.name = "CH战斗提示 (CHCT)"
             local openBtn = CreateFrame("Button", nil, stub, "UIPanelButtonTemplate")
             openBtn:SetSize(180, 32)
             openBtn:SetPoint("TOPLEFT", 16, -24)
-            openBtn:SetText("打开设置面板 (/chca)")
+            openBtn:SetText("打开设置面板 (/chct)")
             openBtn:SetScript("OnClick", function() ns:ToggleOptions() end)
             InterfaceOptions_AddCategory(stub)
         end

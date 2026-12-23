@@ -1,9 +1,9 @@
 ## Interface: 16001, 11507, 11506, 11505, 20504, 30403, 40401, 110007
-## Title: |cFFFFD100CH战斗提示|r (CHCombatAlert)
-## Title-zhCN: |cFFFFD100CH战斗提示|r (CHCombatAlert)
-## Title-zhTW: |cFFFFD100CH戰鬥提示|r (CHCombatAlert)
-## Notes: CHCombatAlert - Lightweight Chinese Scrolling Combat Text & Combat Alerts for WoW Forever (16001). Spell icons, 4 motion styles, 3 crit effects, live preview, proc/CC/execute alerts, and Combat Feed with DPS. Type /chca.
-## Notes-zhCN: CH战斗提示：全中文滚动战斗文字与实战提醒插件。支持法术图标、4种动感轨迹、3种暴击特效、主次目标分层、实时预览设置面板、被动触发/斩杀/受控提醒及带DPS的战斗信息流。输入 /chca 打开。
+## Title: |cFFFFD100CH Combat Text|r (CHCT)
+## Title-zhCN: |cFFFFD100CH战斗提示|r (CHCT)
+## Title-zhTW: |cFFFFD100CH戰鬥提示|r (CHCT)
+## Notes: CH Combat Text (CHCT) - Lightweight Scrolling Combat Text & Combat Alerts for WoW Forever (16001). Spell icons, 4 motion styles, 3 crit effects, live preview, proc/CC/execute alerts, and Combat Feed with DPS. Type /chct.
+## Notes-zhCN: CH战斗提示 (CHCT)：全中文滚动战斗文字与实战提醒插件。支持法术图标、4种动感轨迹、3种暴击特效、主次目标分层、实时预览设置面板、被动触发/斩杀/受控提醒及带DPS的战斗信息流。输入 /chct 打开。
 ## Author: CH
 ## Version: 2.5.0
 ## SavedVariables: CHCombatAlert_DB

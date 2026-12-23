@@ -612,7 +612,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
             ns:ApplyBlizzardSCT(true)
         end
         ScanPlayerHoTs()
-        ns:Print("已加载 v" .. ns.version .. "，输入 |cFFFFD100/chca|r（或 |cFFFFD100/fsct|r）打开实时预览设置面板。")
+        ns:Print("已加载 v" .. ns.version .. "，输入 |cFFFFD100/chct|r 打开实时预览设置面板。")
     elseif event == "PLAYER_ENTERING_WORLD" then
         if ns.ApplyBlizzardSCT then
             ns:ApplyBlizzardSCT(true)

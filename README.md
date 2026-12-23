@@ -1,4 +1,4 @@
-# CH战斗提示 (CHCombatAlert) v2.5.0
+# CH战斗提示 / CH Combat Text (CHCT) v2.5.0
 
 深度融合 **NameplateSCT**、**ClassicFCT**、**MSBT**、**Parrot 2** 与 **ForeverCombatText** 设计精髓的全中文魔兽世界滚动战斗文字与实战提醒插件（专为 WoW Forever `16001` 受限环境与 Secret Value 机制深度优化）。
 
@@ -36,8 +36,8 @@
 - **像素级轨道微调**：解锁轨道后，支持左键拖动、**鼠标滚轮 `2px` 微调 Y（Shift+滚轮微调 X）**、**右键一键水平居中 (`X=0`)**、**Shift+右键恢复预设坐标**。
 
 ## 常用命令
-- `/chca`（或 `/fsct`、`/jdzd`）：打开/关闭中文设置面板
-- `/chca lock`：解锁/锁定 6 条轨道锚点框
-- `/chca test`：播放屏幕实景演示效果
-- `/chca feed`：显示/隐藏战斗信息流窗口
-- `/chca reset`：恢复默认设置
+- `/chct`：打开/关闭中文设置面板
+- `/chct lock`：解锁/锁定 6 条轨道锚点框
+- `/chct test`：播放屏幕实景演示效果
+- `/chct feed`：显示/隐藏战斗信息流窗口
+- `/chct reset`：恢复默认设置
