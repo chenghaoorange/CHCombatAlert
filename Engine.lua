@@ -618,8 +618,8 @@ function ns:AddMessage(opts)
 
     local item = AcquireItem(UIParent)
     item.elapsed = 0
-    item.duration = (ns.db.duration or 1.32) * densityDurMult
-    item.scrollHeight = ns.db.scrollHeight or 150
+    item.duration = opts.duration or ((ns.db.duration or 1.32) * densityDurMult)
+    item.scrollHeight = opts.scrollHeight or (ns.db.scrollHeight or 150)
     item.dirSign = dirSign
     item.align = def.align or "CENTER"
     item.isCrit = opts.isCrit and true or false

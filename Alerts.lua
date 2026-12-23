@@ -45,6 +45,10 @@ local activeProcAuras = {}   -- 当前挂在身上的触发 Buff
 local lastProcFireAt = {}    -- [name] = timestamp 防刷屏冷却
 local executeWarnedKey = nil -- 当前已提醒过斩杀线的目标标识
 local targetWasAlive = false -- 用于判断当前交战目标是否刚刚被击杀
+local isBossFight = false    -- 是否为 BOSS / 首领战
+local bossName = nil         -- BOSS 名称
+local bossSuccess = nil      -- BOSS 战是否击杀成功
+local bossSummarySent = false -- 防止 ENCOUNTER_END 与 PLAYER_REGEN_ENABLED 重复发送战报
 
 local function EmitCombatState(text, color, fontScale)
     local now = GetTime()
@@ -309,6 +313,21 @@ local function CheckTargetExecuteAndKill(onTargetChanged)
         return
     end
 
+    -- 兜底识别首领级/骷髅级 BOSS（防止个别私服或野外 BOSS 未触发 ENCOUNTER_START）
+    if combatStartTime and not isBossFight then
+        local okCls, cls = pcall(UnitClassification, "target")
+        local okLvl, lvl = pcall(UnitLevel, "target")
+        local isBossUnit = (okCls and not ns:IsSecret(cls) and cls == "worldboss")
+            or (okLvl and not ns:IsSecret(lvl) and lvl == -1)
+        if isBossUnit then
+            isBossFight = true
+            local okName, tName = pcall(UnitName, "target")
+            if okName and tName and not ns:IsSecret(tName) then
+                bossName = tName
+            end
+        end
+    end
+
     local okDead, isDead = pcall(UnitIsDead, "target")
     if okDead and not ns:IsSecret(isDead) then
         if onTargetChanged then
@@ -357,41 +376,80 @@ local function CheckTargetExecuteAndKill(onTargetChanged)
     end
 end
 
--- 脱战战报小结（接入 C_DamageMeter 总伤与 DPS，自动兼容 Secret Value 渲染）
-local function EmitCombatSummary(elapsed)
-    if not AlertEnabled("summary") or elapsed < 2.5 then return end
+-- 格式化战斗时长（如 2分14秒 或 18.5秒）
+local function FormatFightDuration(sec)
+    if sec >= 60 then
+        local m = math.floor(sec / 60)
+        local s = math.floor(sec % 60)
+        return string.format("%d分%02d秒", m, s)
+    end
+    return string.format("%.1f秒", sec)
+end
+
+-- 脱战战报小结（接入 C_DamageMeter 总伤与 DPS；BOSS 战延长停留至 6.5 秒并启用醒目金框）
+local function EmitCombatSummary(elapsed, fromEncounter)
+    if not AlertEnabled("summary") then return end
+    if fromEncounter and bossSummarySent then return end
+    if not fromEncounter and bossSummarySent then return end
+    if not isBossFight and elapsed < 2.5 then return end
+
+    local boss = isBossFight
+    local durText = FormatFightDuration(elapsed)
+    local title
+    if boss then
+        local name = bossName or "首领战"
+        local suffix = (bossSuccess == true) and "击杀" or "结束"
+        title = string.format("★ %s %s · %s", name, suffix, durText)
+        bossSummarySent = true
+    else
+        title = string.format("战斗小结 · %s", durText)
+    end
+
+    local displayDuration = boss and 6.5 or 2.4
+    local displayHeight   = boss and 52  or nil
+    local displayColor    = boss and ns.Colors.kill or ns.Colors.summary
+    local displayScale    = boss and 1.00 or 0.84
 
     local total, dps = ns:GetPlayerMeterStats()
     if total ~= nil and dps ~= nil then
         local fmtTotal = ns:FormatNumber(total)
         local fmtDps = ns:FormatNumber(dps)
         if ns:IsSecret(fmtTotal) or ns:IsSecret(fmtDps) then
-            local fmtStr = string.format("战斗小结 · %.1f秒 · 总伤 %%s (%%s/s)", elapsed)
+            local fmtStr = title .. " · 总伤 %s (%s/s)"
             ns:AddMessage({
-                track     = "alerts",
-                format    = fmtStr,
-                args      = { fmtTotal, fmtDps },
-                text      = string.format("战斗小结 · %.1f秒", elapsed),
-                color     = ns.Colors.summary,
-                fontScale = 0.84,
+                track        = "alerts",
+                format       = fmtStr,
+                args         = { fmtTotal, fmtDps },
+                text         = title,
+                color        = displayColor,
+                fontScale    = displayScale,
+                box          = boss,
+                duration     = displayDuration,
+                scrollHeight = displayHeight,
             })
             return
         else
             ns:AddMessage({
-                track     = "alerts",
-                text      = string.format("战斗小结 · %.1f秒 · 总伤 %s (%s/s)", elapsed, tostring(fmtTotal), tostring(fmtDps)),
-                color     = ns.Colors.summary,
-                fontScale = 0.84,
+                track        = "alerts",
+                text         = string.format("%s · 总伤 %s (%s/s)", title, tostring(fmtTotal), tostring(fmtDps)),
+                color        = displayColor,
+                fontScale    = displayScale,
+                box          = boss,
+                duration     = displayDuration,
+                scrollHeight = displayHeight,
             })
             return
         end
     end
 
     ns:AddMessage({
-        track     = "alerts",
-        text      = string.format("战斗小结 · %.1f 秒", elapsed),
-        color     = ns.Colors.summary,
-        fontScale = 0.85,
+        track        = "alerts",
+        text         = title,
+        color        = displayColor,
+        fontScale    = displayScale,
+        box          = boss,
+        duration     = displayDuration,
+        scrollHeight = displayHeight,
     })
 end
 
@@ -399,6 +457,8 @@ local EVENTS = {
     "PLAYER_ENTERING_WORLD",
     "PLAYER_REGEN_DISABLED",
     "PLAYER_REGEN_ENABLED",
+    "ENCOUNTER_START",
+    "ENCOUNTER_END",
     "PLAYER_TARGET_CHANGED",
     "LOSS_OF_CONTROL_ADDED",
     "LOSS_OF_CONTROL_UPDATE",
@@ -419,15 +479,44 @@ for _, ev in ipairs(EVENTS) do
     pcall(alertFrame.RegisterEvent, alertFrame, ev)
 end
 
-alertFrame:SetScript("OnEvent", function(_, event, arg1)
+alertFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
     if event == "PLAYER_ENTERING_WORLD" then
         if UnitXP then lastXP = UnitXP("player") end
         if UnitXPMax then lastXPMax = UnitXPMax("player") end
         if GetMoney then lastMoney = GetMoney() end
 
+    elseif event == "ENCOUNTER_START" then
+        -- arg1=encounterID, arg2=encounterName
+        isBossFight = true
+        bossSummarySent = false
+        bossSuccess = nil
+        if arg2 and not ns:IsSecret(arg2) and type(arg2) == "string" then
+            bossName = arg2
+        end
+        if not combatStartTime then
+            combatStartTime = GetTime()
+        end
+
+    elseif event == "ENCOUNTER_END" then
+        -- arg1=encounterID, arg2=encounterName, arg3=difficultyID, arg4=groupSize, arg5=success
+        isBossFight = true
+        if arg2 and not ns:IsSecret(arg2) and type(arg2) == "string" then
+            bossName = arg2
+        end
+        if arg5 ~= nil and not ns:IsSecret(arg5) then
+            bossSuccess = (arg5 == 1)
+        end
+        local elapsed = combatStartTime and (GetTime() - combatStartTime) or 0
+        EmitCombatSummary(elapsed, true)
+
     elseif event == "PLAYER_REGEN_DISABLED" then
         combatStartTime = GetTime()
         executeWarnedKey = nil
+        if not isBossFight then
+            bossName = nil
+            bossSuccess = nil
+        end
+        bossSummarySent = false
         CheckTargetExecuteAndKill(true)
         if AlertEnabled("combat") then
             EmitCombatState("+ 进入战斗", ns.Colors.combat, 0.95)
@@ -442,7 +531,12 @@ alertFrame:SetScript("OnEvent", function(_, event, arg1)
         if AlertEnabled("combat") then
             EmitCombatState("- 离开战斗", ns.Colors.miss, 0.95)
         end
-        EmitCombatSummary(elapsed)
+        EmitCombatSummary(elapsed, false)
+        -- 脱战后清理 BOSS 标记
+        isBossFight = false
+        bossName = nil
+        bossSuccess = nil
+        bossSummarySent = false
 
     elseif event == "PLAYER_TARGET_CHANGED" then
         CheckTargetExecuteAndKill(true)
