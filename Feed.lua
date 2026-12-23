@@ -101,21 +101,26 @@ local function UpdateMeterHeader()
     end
 
     local fmtTotal = ns:FormatNumber(total)
-    local fmtDps = ns:FormatNumber(dps)
+    local fmtDps = ns:FormatDPS(dps)
+    local isTotalSec = ns:IsSecret(fmtTotal)
+    local isDpsSec = ns:IsSecret(fmtDps)
+    local prefix = ""
     if combatStartAt then
         local sec = math.max(0, GetTime() - combatStartAt)
-        local timeStr = string.format("%d:%02d", math.floor(sec / 60), math.floor(sec % 60))
-        if ns:IsSecret(fmtTotal) or ns:IsSecret(fmtDps) then
-            meterText:SetFormattedText("|cFF99A8B8" .. timeStr .. "|r · |cFFFFD100%s|r (|cFF55E0FF%s/s|r)", fmtTotal, fmtDps)
+        prefix = string.format("|cFF99A8B8%d:%02d|r · ", math.floor(sec / 60), math.floor(sec % 60))
+    end
+    if isTotalSec or isDpsSec then
+        local totalPh = isTotalSec and "%s" or tostring(fmtTotal)
+        local dpsPh = isDpsSec and "%.0f" or tostring(fmtDps)
+        if isTotalSec and isDpsSec then
+            meterText:SetFormattedText(prefix .. "|cFFFFD100" .. totalPh .. "|r (|cFF55E0FF" .. dpsPh .. "/s|r)", fmtTotal, fmtDps)
+        elseif isTotalSec then
+            meterText:SetFormattedText(prefix .. "|cFFFFD100" .. totalPh .. "|r (|cFF55E0FF" .. dpsPh .. "/s|r)", fmtTotal)
         else
-            meterText:SetText("|cFF99A8B8" .. timeStr .. "|r · |cFFFFD100" .. tostring(fmtTotal) .. "|r (|cFF55E0FF" .. tostring(fmtDps) .. "/s|r)")
+            meterText:SetFormattedText(prefix .. "|cFFFFD100" .. totalPh .. "|r (|cFF55E0FF" .. dpsPh .. "/s|r)", fmtDps)
         end
     else
-        if ns:IsSecret(fmtTotal) or ns:IsSecret(fmtDps) then
-            meterText:SetFormattedText("|cFFFFD100%s|r (|cFF55E0FF%s/s|r)", fmtTotal, fmtDps)
-        else
-            meterText:SetText("|cFFFFD100" .. tostring(fmtTotal) .. "|r (|cFF55E0FF" .. tostring(fmtDps) .. "/s|r)")
-        end
+        meterText:SetText(prefix .. "|cFFFFD100" .. tostring(fmtTotal) .. "|r (|cFF55E0FF" .. tostring(fmtDps) .. "/s|r)")
     end
 end
 

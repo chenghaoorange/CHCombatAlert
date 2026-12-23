@@ -413,13 +413,18 @@ local function EmitCombatSummary(elapsed, fromEncounter)
     local total, dps = ns:GetPlayerMeterStats()
     if total ~= nil and dps ~= nil then
         local fmtTotal = ns:FormatNumber(total)
-        local fmtDps = ns:FormatNumber(dps)
+        local fmtDps = ns:FormatDPS(dps)
         if ns:IsSecret(fmtTotal) or ns:IsSecret(fmtDps) then
-            local fmtStr = title .. " · 总伤 %s (%s/s)"
+            local totalPh = ns:IsSecret(fmtTotal) and "%s" or tostring(fmtTotal)
+            local dpsPh   = ns:IsSecret(fmtDps) and "%.0f" or tostring(fmtDps)
+            local args = {}
+            if ns:IsSecret(fmtTotal) then table.insert(args, fmtTotal) end
+            if ns:IsSecret(fmtDps) then table.insert(args, fmtDps) end
+            local fmtStr = title .. " · 总伤 " .. totalPh .. " (" .. dpsPh .. "/s)"
             ns:AddMessage({
                 track        = "alerts",
                 format       = fmtStr,
-                args         = { fmtTotal, fmtDps },
+                args         = args,
                 text         = title,
                 color        = displayColor,
                 fontScale    = displayScale,

@@ -442,6 +442,23 @@ function ns:FormatNumber(num)
     return tostring(math.floor(num + 0.5))
 end
 
+-- DPS 专用格式化（始终不保留小数，兼容 Secret Value）
+function ns:FormatDPS(num)
+    if num == nil then return "0" end
+    if ns:IsSecret(num) then
+        return num
+    end
+    if type(num) ~= "number" then
+        return tostring(num)
+    end
+    local rounded = math.floor(num + 0.5)
+    local fmt = (ns.db and ns.db.numberFormat) or "plain"
+    if fmt == "comma" then
+        return FormatComma(rounded)
+    end
+    return tostring(rounded)
+end
+
 -- 金币格式化
 function ns:FormatMoney(copper)
     if not copper or copper <= 0 then return "0铜" end
