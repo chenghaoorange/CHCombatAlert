@@ -245,6 +245,7 @@ local function ReleaseItem(item)
     item.staticFont = false
     item.anchorFrame = nil
     item.anchorOffsetY = 0
+    item.anchorTopFallback = false
     item.alphaMult = 1.0
     item.motionMode = "fountain"
     item.critStyle = "pop"
@@ -430,14 +431,32 @@ local function OnUpdate(_, elapsed)
                 StepItemVisuals(item, progress, baseAlpha)
 
                 local targetHolder = item.anchorFrame or holder
-                if targetHolder then
+                if item.anchorTopFallback then
+                    -- 顶部血条回落模式：锚定到屏幕顶端靠下位置，保证始终在视角内清晰可见
+                    item:ClearAllPoints()
+                    item:SetPoint("TOP", UIParent, "TOP", curX, curY + (item.anchorOffsetY or -92))
+                elseif targetHolder then
                     local anchorPoint = item.anchorFrame and "TOP" or "CENTER"
                     if item.anchorFrame and item.anchorFrame.IsShown and not item.anchorFrame:IsShown() then
                         targetHolder = holder
                         anchorPoint = "CENTER"
                     end
+                    local drawY = curY + (item.anchorOffsetY or 0)
+                    -- 兜底顶边钳制：确保任何视角下数字都不会飞出屏幕最顶端
+                    if UIParent.GetTop and targetHolder.GetTop then
+                        local okU, uiTop = pcall(UIParent.GetTop, UIParent)
+                        local okT, tRef = pcall(function()
+                            return (anchorPoint == "TOP") and targetHolder:GetTop() or select(2, targetHolder:GetCenter())
+                        end)
+                        if okU and okT and uiTop and tRef and not ns:IsSecret(uiTop) and not ns:IsSecret(tRef) then
+                            local maxDrawY = (uiTop - tRef) - 38
+                            if drawY > maxDrawY then
+                                drawY = maxDrawY
+                            end
+                        end
+                    end
                     item:ClearAllPoints()
-                    item:SetPoint(item.align, targetHolder, anchorPoint, curX, curY + (item.anchorOffsetY or 0))
+                    item:SetPoint(item.align, targetHolder, anchorPoint, curX, drawY)
                 end
 
                 i = i + 1
@@ -688,10 +707,46 @@ function ns:AddMessage(opts)
 
     item.anchorFrame = plateFrame
     item.anchorOffsetY = plateFrame and 26 or 0
+    item.anchorTopFallback = false
 
-    local anchorTarget = plateFrame or track.holder
-    local anchorPoint = plateFrame and "TOP" or "CENTER"
-    item:SetPoint(item.align, anchorTarget, anchorPoint, startX, startY + item.anchorOffsetY)
+    -- 顶部边界智能保护：当怪物血条贴近屏幕最顶端（距顶边 < 145px）时，
+    -- 不再在血条上方弹出（避免飞出屏幕看不见），改为在屏幕顶端靠下一点的位置向下弹出！
+    if plateFrame and UIParent.GetTop and plateFrame.GetTop then
+        local okU, uiTop = pcall(UIParent.GetTop, UIParent)
+        local okP, pTop = pcall(plateFrame.GetTop, plateFrame)
+        if okU and okP and uiTop and pTop and not ns:IsSecret(uiTop) and not ns:IsSecret(pTop) then
+            if pTop > (uiTop - 145) then
+                local okCX, uiCX = pcall(UIParent.GetCenter, UIParent)
+                local okPX, pCX = pcall(plateFrame.GetCenter, plateFrame)
+                local relX = 0
+                if okCX and okPX and uiCX and pCX and not ns:IsSecret(uiCX) and not ns:IsSecret(pCX) then
+                    relX = pCX - uiCX
+                end
+                local maxHalfW = ((UIParent:GetWidth() or 1280) * 0.5) - 100
+                if relX > maxHalfW then relX = maxHalfW end
+                if relX < -maxHalfW then relX = -maxHalfW end
+
+                item.anchorFrame = nil
+                item.anchorTopFallback = true
+                item.xOffset = relX + math.random(-18, 18)
+                item.extraOffset = 0
+                item.anchorOffsetY = -92
+                item.dirSign = -1 -- 改为从顶端靠下向视角内侧轻盈浮出
+                item.scrollHeight = math.min(item.scrollHeight, 95)
+
+                startX = item.xOffset
+                startY = item.extraOffset
+            end
+        end
+    end
+
+    if item.anchorTopFallback then
+        item:SetPoint("TOP", UIParent, "TOP", startX, startY + item.anchorOffsetY)
+    else
+        local anchorTarget = plateFrame or track.holder
+        local anchorPoint = plateFrame and "TOP" or "CENTER"
+        item:SetPoint(item.align, anchorTarget, anchorPoint, startX, startY + item.anchorOffsetY)
+    end
     item:SetAlpha(alphaMult)
     table.insert(list, item)
 
