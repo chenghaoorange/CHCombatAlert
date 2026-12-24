@@ -44,6 +44,8 @@ local SPELL_MATCH_WINDOW = 1.60 -- 瞬发/有前摇/远程飞行弹道技能匹�
 local SWING_MATCH_WINDOW = 1.40 -- 玩家平砍匹配窗口（秒，兼容熊形态等事件延迟）
 local DOT_ACTIVE_WINDOW  = 24.0 -- 活跃 DoT 图标轮换记录有效期（秒）
 local lastChannelCastTime = 0   -- 最近一次施放引导/高频 AoE DoT 技能的时间
+local isChannelingDmg     = false -- 是否正在引导伤害技能（服务器 CHANNEL_START 确认，STOP 立即清零）
+local channelSpellId      = nil
 local activeDots         = {}   -- 玩家最近施放的 DoT / 引导技能：[key] = { name, icon, appliedAt, expiresAt, lastTickAt }
 local lastDotEmitPerUnit = {}   -- 每个单位最近一次放行 DoT 跳字的时间，防止多人集火时 DoT 疯跳
 
@@ -310,8 +312,8 @@ end
 -- 全职业 DoT / 持续引导伤害技能关键字（防止后续跳字被 filterOthers 误吞）
 local DOT_KEYWORDS = {
     -- 术士
-    "腐蚀", "痛苦", "痛楚", "献祭", "虹吸", "暗影灼烧", "无常", "吸取", "地狱烈焰", "火焰之雨", "燃尽",
-    "Corruption", "Agony", "Immolate", "Siphon", "Unstable Affliction", "Drain", "Hellfire", "Rain of Fire", "Shadowburn", "Seed",
+    "折磨", "腐蚀", "痛苦", "痛楚", "献祭", "虹吸", "暗影灼烧", "无常", "吸取", "地狱烈焰", "火焰之雨", "燃尽", "鬼影缠身", "暗影烈焰", "厄运",
+    "Torment", "Corruption", "Agony", "Immolate", "Siphon", "Unstable Affliction", "Drain", "Hellfire", "Rain of Fire", "Shadowburn", "Seed", "Haunt", "Shadowflame", "Doom",
     -- 牧师
     "暗言术：痛", "暗言术:痛", "吸血鬼之触", "噬灵瘟疫", "精神鞭笞", "精神灼烧", "神圣之火",
     "Shadow Word: Pain", "Vampiric Touch", "Devouring Plague", "Mind Flay", "Mind Sear", "Holy Fire",
@@ -351,9 +353,9 @@ local function IsDoTOrChannelSpell(spellId)
 end
 
 local CHANNEL_KEYWORDS = {
-    "吸取生命", "吸取灵魂", "吸取法力", "地狱烈焰", "火焰之雨",
+    "折磨", "吸取生命", "吸取灵魂", "吸取法力", "地狱烈焰", "火焰之雨",
     "精神鞭笞", "精神灼烧", "暴风雪", "奥术飞弹", "飓风", "乱射", "奉献", "枯萎凋零",
-    "Drain Life", "Drain Soul", "Drain Mana", "Hellfire", "Rain of Fire",
+    "Torment", "Drain Life", "Drain Soul", "Drain Mana", "Hellfire", "Rain of Fire",
     "Mind Flay", "Mind Sear", "Blizzard", "Arcane Missiles", "Hurricane", "Volley", "Consecration", "Death and Decay",
 }
 
@@ -724,10 +726,11 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local hasOwnSwing = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW)
                 local hasOwnPet   = (ns.db.showPetDamage and lastPetSpellId and (now - lastPetSpellTime) <= SPELL_MATCH_WINDOW)
                 local hasOwnDebuff, debuffDotIcon, ownDebuffCount = InspectUnitOwnDebuff(unitTarget)
-                local isChannelWindow  = (now - lastChannelCastTime) <= 7.0
+                local isChannelWindow  = isChannelingDmg or ((now - lastChannelCastTime) <= 7.0)
+                local isChannelHit     = isChannelingDmg and (isTargetUnit or isTargetPlate)
                 local isSpellDmg = (not ns:IsSecret(damageType) and type(damageType) == "number" and damageType > 1)
-                -- 严格只认该单位身上实打实挂有的【玩家本人伤害性 DoT】，绝不再因全局记录或元素诅咒等无伤害 Debuff 误放队友伤害！
-                local hasOwnDot = hasOwnDebuff
+                -- 严格只认该单位身上实打实挂有的【玩家本人伤害性 DoT】，或服务器确认正在引导的伤害技能命中目标
+                local hasOwnDot = hasOwnDebuff or isChannelHit
                 local hasOwnAction = hasOwnSpell or hasOwnBurst or hasAoEPass or hasOwnSwing or hasOwnPet or hasOwnDot
 
                 if inCombat == false and not hasOwnAction then
@@ -815,8 +818,9 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     end
                     lastDotEmitPerUnit[unitKey] = now
 
-                    -- 优先使用目标身上玩家本人的 Debuff 真实图标，其次使用活跃 DoT 轮换图标
-                    icon = debuffDotIcon or PickBestActiveDotIcon() or icon
+                    -- 优先使用正在引导的真实技能图标 / 目标身上玩家本人的 Debuff 真实图标 / 活跃 DoT 轮换图标
+                    local chIcon = (isChannelHit and channelSpellId) and ns:GetSpellIcon(channelSpellId) or nil
+                    icon = chIcon or debuffDotIcon or PickBestActiveDotIcon() or icon
                     fontScale = 0.88
                     iconScale = 0.90
                     isDotTick = true
@@ -887,6 +891,8 @@ SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_SENT")
 SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_SUCCEEDED")
 SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_FAILED")
 SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_INTERRUPTED")
+SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_CHANNEL_START")
+SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_CHANNEL_STOP")
 SafeRegisterEvent(eventFrame, "COMBAT_TEXT_UPDATE")
 SafeRegisterEvent(eventFrame, "PLAYER_SWING")
 
@@ -936,6 +942,22 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                 lastPlayerSpellId = nil
                 lastPlayerSpellTime = 0
             end
+        end
+    elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
+        local unit, _, spellId = arg1, arg2, arg3
+        if not ns:IsSecret(unit) and unit == "player" and not ns:IsSecret(spellId) and spellId then
+            if not IsHealingSpell(spellId) and not IsNonDamageSpell(spellId) then
+                isChannelingDmg = true
+                channelSpellId = spellId
+                lastChannelCastTime = GetTime()
+                RecordDoTSpell(spellId)
+            end
+        end
+    elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" then
+        local unit = arg1
+        if not ns:IsSecret(unit) and unit == "player" then
+            isChannelingDmg = false
+            channelSpellId = nil
         end
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         local unit, _, spellId = arg1, arg2, arg3
