@@ -40,8 +40,11 @@ local lastAoEPassTime = 0       -- 极短 0.20s 同帧多目标放行窗（避�
 local burstHitUnits = {}        -- 记录本波 AoE 已经消费过该技能图标的单位，防止同一只怪重复贴出多个相同图标！
 local lastOutgoingEmit = 0      -- 防止密集同帧涌入过多数字堆成一团
 local AOE_BURST_WINDOW = 0.40   -- 同一波 AoE 伤害在 0.40s 内到达时，每只怪各复用 1 次该技能图标
-local SPELL_MATCH_WINDOW = 1.00 -- 瞬发/有前摇技能匹配窗口（秒）
+local SPELL_MATCH_WINDOW = 1.60 -- 瞬发/有前摇/远程飞行弹道技能匹配窗口（秒）
 local SWING_MATCH_WINDOW = 1.40 -- 玩家平砍匹配窗口（秒，兼容熊形态等事件延迟）
+local DOT_ACTIVE_WINDOW  = 24.0 -- 活跃 DoT / 引导法术持续放行窗口（秒）
+local lastDotCastTime    = 0    -- 最近一次施放 DoT / 引导技能的时间
+local activeDots         = {}   -- 玩家最近施放的 DoT / 引导技能：[key] = { name, icon, appliedAt, expiresAt, lastTickAt }
 
 -- 根据未命中/防御动作返回醒目配色
 local function GetActionColor(code)
@@ -270,11 +273,19 @@ local function GetDamageColor(damageType, isCrit, isPet)
 end
 
 -- 判断法术名是否为治疗类技能（防止队友加血时误套用玩家自己的攻击技能图标）
+-- 注意：先排除名字容易撞词的伤害/DoT/引导技能（如“吸取生命”“生命虹吸”“吸血鬼之触”“闪电链”“震荡波”等）
+local DAMAGE_OVERRIDE_KEYWORDS = {
+    "吸取生命", "生命虹吸", "吸取灵魂", "吸取法力", "生命分流",
+    "吸血鬼之触", "闪电链", "震荡波", "冲击波", "暗影之怒", "灵魂火",
+    "Drain Life", "Siphon Life", "Drain Soul", "Drain Mana", "Life Tap",
+    "Vampiric Touch", "Chain Lightning", "Shockwave", "Blast Wave",
+}
+
 local HEAL_KEYWORDS = {
     "治疗", "愈合", "回春", "恢复", "圣光", "圣疗", "宁静", "滋养", "绽放",
-    "祷言", "狂暴回复", "快速", "强效", "联结", "苦修", "生命", "野性成长",
-    "复苏", "波", "链", "涌", "吸收", "护盾", "吸血", "汲取", "食", "药水",
-    "绷带", "Heal", "Rejuv", "Regrowth", "Renew", "Flash", "Prayer",
+    "祷言", "狂暴回复", "快速治疗", "强效治疗", "联结治疗", "苦修", "野性成长",
+    "复苏", "治疗波", "治疗链", "治疗之涌", "激流", "圣盾", "药水", "绷带", "食物",
+    "Heal", "Rejuv", "Regrowth", "Renew", "Flash", "Prayer", "Riptide",
     "Tranquility", "Frenzied", "Lifebloom", "Nourish", "Mending", "Bandage", "Potion",
 }
 
@@ -282,12 +293,155 @@ local function IsHealingSpell(spellId)
     if not spellId or ns:IsSecret(spellId) then return false end
     local name = ns:GetSpellName(spellId)
     if not name or ns:IsSecret(name) or type(name) ~= "string" then return false end
+    for _, kw in ipairs(DAMAGE_OVERRIDE_KEYWORDS) do
+        if name:find(kw, 1, true) then
+            return false
+        end
+    end
     for _, kw in ipairs(HEAL_KEYWORDS) do
         if name:find(kw, 1, true) then
             return true
         end
     end
     return false
+end
+
+-- 全职业 DoT / 持续引导伤害技能关键字（防止后续跳字被 filterOthers 误吞）
+local DOT_KEYWORDS = {
+    -- 术士
+    "腐蚀", "痛苦", "痛楚", "献祭", "虹吸", "暗影灼烧", "无常", "吸取", "地狱烈焰", "火焰之雨", "燃尽",
+    "Corruption", "Agony", "Immolate", "Siphon", "Unstable Affliction", "Drain", "Hellfire", "Rain of Fire", "Shadowburn", "Seed",
+    -- 牧师
+    "暗言术：痛", "暗言术:痛", "吸血鬼之触", "噬灵瘟疫", "精神鞭笞", "精神灼烧", "神圣之火",
+    "Shadow Word: Pain", "Vampiric Touch", "Devouring Plague", "Mind Flay", "Mind Sear", "Holy Fire",
+    -- 德鲁伊
+    "月火", "虫群", "阳炎", "割裂", "斜掠", "痛击", "飓风", "星辰坠落", "割伤",
+    "Moonfire", "Insect Swarm", "Sunfire", "Rip", "Rake", "Thrash", "Hurricane", "Starfall", "Lacerate",
+    -- 猎人
+    "毒蛇钉刺", "黑箭", "爆炸陷阱", "献祭陷阱", "乱射",
+    "Serpent Sting", "Black Arrow", "Explosive Trap", "Immolation Trap", "Volley",
+    -- 盗贼
+    "绞喉", "毒药", "致命药膏", "流血", "割裂", "毒伤",
+    "Garrote", "Rupture", "Deadly Poison",
+    -- 战士
+    "撕裂", "重伤",
+    "Rend", "Deep Wounds",
+    -- 法师
+    "点燃", "活体炸弹", "燃烧", "暴风雪", "烈焰风暴", "奥术飞弹",
+    "Ignite", "Living Bomb", "Combustion", "Blizzard", "Flamestrike", "Arcane Missiles",
+    -- 萨满
+    "烈焰震击", "地震", "熔岩图腾",
+    "Flame Shock", "Earthquake", "Magma Totem",
+    -- 圣骑士 / 死亡骑士
+    "奉献", "冰霜疫病", "血之疫病", "枯萎凋零",
+    "Consecration", "Frost Fever", "Blood Plague", "Death and Decay",
+}
+
+local function IsDoTOrChannelSpell(spellId)
+    if not spellId or ns:IsSecret(spellId) then return false end
+    local name = ns:GetSpellName(spellId)
+    if not name or ns:IsSecret(name) or type(name) ~= "string" then return false end
+    for _, kw in ipairs(DOT_KEYWORDS) do
+        if name:find(kw, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+-- 记录玩家施放的 DoT / 引导技能
+local function RecordDoTSpell(spellId)
+    if not spellId or ns:IsSecret(spellId) then return end
+    if not IsDoTOrChannelSpell(spellId) then return end
+    local now = GetTime()
+    local name = ns:GetSpellName(spellId)
+    local icon = ns:GetSpellIcon(spellId)
+    lastDotCastTime = now
+    activeDots[spellId] = {
+        name       = name,
+        icon       = (icon and not ns:IsSecret(icon)) and icon or nil,
+        appliedAt  = now,
+        expiresAt  = now + DOT_ACTIVE_WINDOW,
+        lastTickAt = now,
+    }
+end
+
+-- 检查目标/姓名板单位身上是否存在由“玩家本人”施加的减益光环（DoT）
+-- 返回: hasOwnDebuff (bool), bestIcon (string/number or nil)
+local function InspectUnitOwnDebuff(unit)
+    if not unit or ns:IsSecret(unit) then return false, nil end
+    local now = GetTime()
+    local found = false
+    local bestIcon = nil
+    local bestKey = nil
+    local bestElapsed = -1
+
+    for i = 1, 24 do
+        local name, icon, spellId, isMine
+        if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HARMFUL|PLAYER")
+            if ok and type(aura) == "table" then
+                name = aura.name
+                icon = aura.icon
+                spellId = aura.spellId
+                isMine = true
+            else
+                break
+            end
+        elseif UnitDebuff then
+            local dName, dIcon, _, _, _, _, caster, _, _, dSpellId = UnitDebuff(unit, i)
+            if not dName then break end
+            if caster and not ns:IsSecret(caster) and caster == "player" then
+                name, icon, spellId, isMine = dName, dIcon, dSpellId, true
+            end
+        else
+            break
+        end
+
+        if isMine then
+            found = true
+            local key = (spellId and not ns:IsSecret(spellId)) and spellId or (name and not ns:IsSecret(name) and name or nil)
+            local validIcon = (icon and not ns:IsSecret(icon)) and icon or nil
+            if key and activeDots[key] then
+                local elapsed = now - (activeDots[key].lastTickAt or 0)
+                if elapsed > bestElapsed then
+                    bestElapsed = elapsed
+                    bestKey = key
+                    bestIcon = validIcon or activeDots[key].icon
+                end
+            elseif not bestIcon and validIcon then
+                bestIcon = validIcon
+            end
+        end
+    end
+
+    if bestKey and activeDots[bestKey] then
+        activeDots[bestKey].lastTickAt = now
+    end
+    return found, bestIcon
+end
+
+-- 从本地活跃 DoT 表里按最近未跳字时间挑选兜底图标（并清理过期记录）
+local function PickBestActiveDotIcon()
+    local now = GetTime()
+    local bestKey, bestInfo, bestScore = nil, nil, -1
+    for key, info in pairs(activeDots) do
+        if info.expiresAt and now > info.expiresAt then
+            activeDots[key] = nil
+        elseif info.icon then
+            local score = now - (info.lastTickAt or info.appliedAt or 0)
+            if score > bestScore then
+                bestScore = score
+                bestKey = key
+                bestInfo = info
+            end
+        end
+    end
+    if bestInfo and bestKey then
+        activeDots[bestKey].lastTickAt = now
+        return bestInfo.icon
+    end
+    return nil
 end
 
 -- AoE 群体技能关键字白名单：只有群体技能才开启多目标图标共享窗口，
@@ -480,7 +634,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
 
         if action == "WOUND" then
             if ShouldShowAmount(amount) then
-                -- 第一道铁门：自己既不在战斗中，也没有刚发起任何攻击/技能/平砍/宠物攻击时，
+                -- 第一道铁门：自己既不在战斗中，也没有刚发起任何攻击/技能/平砍/宠物/DoT时，
                 -- 直接丢弃！彻底杜绝路过/骑马看别人打怪时弹出路人的伤害！
                 local inCombat = SafeUnitCheck(UnitAffectingCombat, "player")
                 local hasOwnSpell = (lastPlayerSpellId and (now - lastPlayerSpellTime) <= SPELL_MATCH_WINDOW)
@@ -488,7 +642,11 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local hasAoEPass  = (now - lastAoEPassTime) <= 0.20
                 local hasOwnSwing = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW)
                 local hasOwnPet   = (ns.db.showPetDamage and lastPetSpellId and (now - lastPetSpellTime) <= SPELL_MATCH_WINDOW)
-                local hasOwnAction = hasOwnSpell or hasOwnBurst or hasAoEPass or hasOwnSwing or hasOwnPet
+                local hasOwnDebuff, debuffDotIcon = InspectUnitOwnDebuff(unitTarget)
+                local hasActiveDotCast = (now - lastDotCastTime) <= DOT_ACTIVE_WINDOW
+                local isSpellDmg = (not ns:IsSecret(damageType) and type(damageType) == "number" and damageType > 1)
+                local hasOwnDot = hasOwnDebuff or (hasActiveDotCast and (isTargetUnit or isTargetPlate or isSpellDmg))
+                local hasOwnAction = hasOwnSpell or hasOwnBurst or hasAoEPass or hasOwnSwing or hasOwnPet or hasOwnDot
 
                 if inCombat == false and not hasOwnAction then
                     return
@@ -504,17 +662,18 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     lastTargetHitUnit = unitTarget
                 end
 
-                -- 第二道铁门：开启“尽量过滤队友伤害”时，仅放行与自己技能/AoE/平砍/宠物匹配的伤害
+                -- 第二道铁门：开启“尽量过滤队友伤害”时，放行与自己技能/AoE/平砍/宠物/DoT/远程弹道匹配的伤害
                 if ns.db.filterOthers then
                     local isOpener = ((now - lastCombatStartTime) <= 2.5) or ((now - lastTargetChangeTime) <= 1.5)
-                    if not hasOwnAction and not (inCombat == true and isOpener) then
+                    local isRecentCastFlight = (lastPlayerSpellTime > 0 and (now - lastPlayerSpellTime) <= 3.0)
+                    if not hasOwnAction and not (inCombat == true and (isOpener or isRecentCastFlight)) then
                         return
                     end
                 end
 
-                -- 非 AoE 爆发波次下增加极短 0.06s 节奏间隔，避免密集叠成一团
-                local isBurstWave = hasOwnSpell or hasOwnBurst or hasAoEPass
-                if not isBurstWave and (now - lastOutgoingEmit) < 0.06 then
+                -- 非 AoE/DoT 爆发波次下仅保留极短 0.02s 节奏间隔，防止同帧多目标 DoT 跳字被误吞
+                local isBurstWave = hasOwnSpell or hasOwnBurst or hasAoEPass or hasOwnDot
+                if not isBurstWave and (now - lastOutgoingEmit) < 0.02 then
                     return
                 end
                 lastOutgoingEmit = now
@@ -557,16 +716,22 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     -- 即使未命中白名单，0.20s 同瞬间的副目标伤害也正常放行显示（使用武器图标，不串贴单体技能图标）
                     icon = ns:GetAutoAttackIcon()
                     burstHitUnits[unitKey] = true
+                elseif hasOwnDot then
+                    -- 后续 DoT / 引导伤害（术士腐蚀/痛苦/献祭、暗牧痛、德鲁伊月火/割裂、盗贼毒药等）
+                    -- 优先使用目标身上玩家本人的 Debuff 真实图标，其次使用活跃 DoT 轮换图标
+                    icon = debuffDotIcon or PickBestActiveDotIcon() or icon
+                    fontScale = 0.90
+                    iconScale = 0.92
                 elseif tankingTarget == true and (not ns:IsSecret(damageType) and damageType == 1) then
                     icon = ns:GetAutoAttackIcon()
                     fontScale = 0.82
                     iconScale = 0.85
-                elseif ns.db.filterOthers then
-                    -- 严格过滤模式下，同一个怪已经消费过本波技能图标后的额外杂音直接丢弃
+                elseif ns.db.filterOthers and not isSpellDmg then
+                    -- 严格过滤模式下，仅过滤没有匹配到任何自己技能/DoT的非当前动作物理杂音
                     return
                 else
                     icon = ResolveOutgoingIcon(false)
-                    if icon == ns:GetAutoAttackIcon() then
+                    if not isSpellDmg and icon == ns:GetAutoAttackIcon() then
                         fontScale = 0.82
                         iconScale = 0.85
                     end
@@ -673,6 +838,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                 else
                     lastPlayerSpellId = spellId
                     lastPlayerSpellTime = GetTime()
+                    RecordDoTSpell(spellId)
                 end
                 if ns.TrackSpellCooldown then
                     ns:TrackSpellCooldown(spellId)
