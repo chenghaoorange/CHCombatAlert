@@ -24,6 +24,8 @@ local ACTION_LABELS = {
 -- 记录玩家最近施放的【攻击技能】与【治疗技能】（分开记录、一次性消费）
 local lastPlayerSpellId = nil
 local lastPlayerSpellTime = 0
+local lastAnySpellCastId = nil   -- 包含纯 DoT 与元素诅咒/恐惧等所有敌对法术，仅用于准确识别并显示“未命中/抵抗/免疫！”与对应技能图标
+local lastAnySpellCastTime = 0
 local lastHealSpellId = nil
 local lastHealSpellTime = 0
 local lastPetSpellId = nil
@@ -208,24 +210,35 @@ local lastAlertTime = 0
 
 -- 通用防御/未命中文字发出函数
 -- track: "incoming"（我防住了怪） 或 "outgoing"（怪防住了我，跟伤害同高度浮出）
-local function EmitCombatWord(track, code, xOffset, fontScale)
+local function EmitCombatWord(track, code, xOffset, fontScale, icon, extraOpts)
     local label = ACTION_LABELS[code]
     if not label then return end
     local now = GetTime()
     local key = (track or "alerts") .. ":" .. label
-    if key == lastAlertKey and (now - lastAlertTime) < 0.60 then
+    if key == lastAlertKey and (now - lastAlertTime) < 0.55 then
         return
     end
     lastAlertKey = key
     lastAlertTime = now
+
+    local isHighAlert = (track == "outgoing" and (code == "MISS" or code == "RESIST" or code == "IMMUNE" or code == "EVADE" or code == "REFLECT"))
+    local text = isHighAlert and (label .. "！") or label
+    local finalScale = fontScale or (isHighAlert and 1.18 or 1.05)
+    local finalFlags = (track == "incoming" or isHighAlert) and "THICKOUTLINE" or nil
+
     ns:AddMessage({
-        track     = track or "outgoing",
-        text      = label,
-        color     = GetActionColor(code),
-        fontScale = fontScale or 1.05,
-        fontFlags = (track == "incoming") and "THICKOUTLINE" or nil,
-        box       = true,
-        xOffset   = xOffset or 0,
+        track        = track or "outgoing",
+        text         = text,
+        color        = GetActionColor(code),
+        icon         = icon,
+        fontScale    = finalScale,
+        fontFlags    = finalFlags,
+        box          = true,
+        isCrit       = isHighAlert and true or false,
+        duration     = isHighAlert and 1.85 or nil,
+        plateUnit    = extraOpts and extraOpts.plateUnit or nil,
+        isMainTarget = (extraOpts and extraOpts.isMainTarget ~= nil) and extraOpts.isMainTarget or true,
+        xOffset      = xOffset or 0,
     })
 end
 
@@ -1011,30 +1024,57 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 })
             elseif (flag == "ABSORB" or flag == "BLOCK" or flag == "RESIST") and ns.db.showMisses then
                 local hasOwnSpell = (lastPlayerSpellId and (now - lastPlayerSpellTime) <= SPELL_MATCH_WINDOW)
+                local hasAnySpell = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= SPELL_MATCH_WINDOW)
                 local hasOwnSwing = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW)
                 local allowFlag = false
                 if flag == "BLOCK" then
                     allowFlag = hasOwnSwing and true or false
                 else
-                    allowFlag = (hasOwnSpell or hasOwnSwing or isChannelingDmg) and true or false
+                    allowFlag = (hasOwnSpell or hasAnySpell or hasOwnSwing or isChannelingDmg) and true or false
                 end
                 if not ns.db.filterOthers or allowFlag then
                     if flag == "BLOCK" and hasOwnSwing then swingAvailable = false end
-                    EmitCombatWord("outgoing", flag, GetActionOffset(flag), 0.92)
+                    local wordIcon = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= SPELL_MATCH_WINDOW and ns:GetSpellIcon(lastAnySpellCastId))
+                        or (lastPlayerSpellId and ns:GetSpellIcon(lastPlayerSpellId))
+                        or (isChannelingDmg and channelSpellId and ns:GetSpellIcon(channelSpellId))
+                        or nil
+                    local isProminent = (flag == "RESIST")
+                    EmitCombatWord(
+                        "outgoing",
+                        flag,
+                        isProminent and 0 or GetActionOffset(flag),
+                        isProminent and 1.18 or 0.96,
+                        isProminent and wordIcon or nil,
+                        { plateUnit = isPlate and unitTarget or nil, isMainTarget = (isTargetUnit or isTargetPlate) and true or false }
+                    )
                 end
             end
         elseif ns.db.showMisses and (isTargetUnit or isTargetPlate) then
             local label = ACTION_LABELS[action]
             if label then
                 local hasOwnSpell = (lastPlayerSpellId and (now - lastPlayerSpellTime) <= SPELL_MATCH_WINDOW)
+                local hasAnySpell = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= SPELL_MATCH_WINDOW)
                 local hasOwnSwing = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW)
                 -- 物理近战专属动作（躲闪/招架/格挡/偏斜）：仅玩家本人刚发起平砍时才显示，
                 -- 彻底过滤团本/队伍里其他近战玩家打出的躲闪/招架/格挡！
                 local isMeleeWord = (action == "DODGE" or action == "PARRY" or action == "BLOCK" or action == "DEFLECT")
-                local allowWord = isMeleeWord and hasOwnSwing or (hasOwnSpell or hasOwnSwing or isChannelingDmg)
+                local allowWord = isMeleeWord and hasOwnSwing or (hasOwnSpell or hasAnySpell or hasOwnSwing or isChannelingDmg)
                 if not ns.db.filterOthers or allowWord then
                     if isMeleeWord and hasOwnSwing then swingAvailable = false end
-                    EmitCombatWord("outgoing", action, GetActionOffset(action), 0.92)
+                    local wordIcon = (not isMeleeWord) and (
+                        (lastAnySpellCastId and (now - lastAnySpellCastTime) <= SPELL_MATCH_WINDOW and ns:GetSpellIcon(lastAnySpellCastId))
+                        or (lastPlayerSpellId and ns:GetSpellIcon(lastPlayerSpellId))
+                        or (isChannelingDmg and channelSpellId and ns:GetSpellIcon(channelSpellId))
+                    ) or nil
+                    local isProminent = (action == "MISS" or action == "RESIST" or action == "IMMUNE" or action == "EVADE" or action == "REFLECT")
+                    EmitCombatWord(
+                        "outgoing",
+                        action,
+                        isProminent and 0 or GetActionOffset(action),
+                        isProminent and 1.18 or 0.96,
+                        wordIcon,
+                        { plateUnit = isPlate and unitTarget or nil, isMainTarget = (isTargetUnit or isTargetPlate) and true or false }
+                    )
                 end
             end
         end
@@ -1142,15 +1182,20 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                 if IsHealingSpell(spellId) then
                     lastHealSpellId = spellId
                     lastHealSpellTime = GetTime()
-                elseif not IsNonDamageSpell(spellId) then
-                    if IsPureDoTSpell(spellId) then
-                        -- 纯 DoT（腐蚀术/痛苦诅咒/生命虹吸/痛/毒蛇钉刺等）释放瞬间没有直接伤害！
-                        -- 不写入 lastPlayerSpellId，只登记进 RecordDoTSpell 等待首跳时间到达后才开始显示。
-                        RecordDoTSpell(spellId)
-                    else
-                        lastPlayerSpellId = spellId
-                        lastPlayerSpellTime = GetTime()
-                        RecordDoTSpell(spellId)
+                else
+                    -- 记录所有非治疗玩家法术（含纯 DoT、元素诅咒、恐惧），仅用于精准放行与展示“未命中！/抵抗！/免疫！”
+                    lastAnySpellCastId = spellId
+                    lastAnySpellCastTime = GetTime()
+                    if not IsNonDamageSpell(spellId) then
+                        if IsPureDoTSpell(spellId) then
+                            -- 纯 DoT（腐蚀术/痛苦诅咒/生命虹吸/痛/毒蛇钉刺等）释放瞬间没有直接伤害！
+                            -- 不写入 lastPlayerSpellId，只登记进 RecordDoTSpell 等待首跳时间到达后才开始显示。
+                            RecordDoTSpell(spellId)
+                        else
+                            lastPlayerSpellId = spellId
+                            lastPlayerSpellTime = GetTime()
+                            RecordDoTSpell(spellId)
+                        end
                     end
                 end
                 if ns.TrackSpellCooldown then
