@@ -49,6 +49,16 @@ local isChannelingDmg     = false -- 是否正在引导伤害技能（服务器 
 local channelSpellId      = nil
 local activeDots         = {}   -- 玩家最近施放的 DoT / 引导技能：[key] = { name, icon, appliedAt, expiresAt, lastTickAt }
 local lastDotEmitPerUnit = {}   -- 每个单位最近一次放行 DoT 跳字的时间，防止多人集火时 DoT 疯跳
+local knownDotTargets    = {}   -- 按 UnitGUID 精确记录【确实成功吃过本人伤害性 DoT】的怪物：{ expiresAt, dots = { [spellId] = { icon, lastTickAt } } }
+
+local function SafeGetUnitGUID(unit)
+    if not unit or not UnitGUID then return nil end
+    local ok, g = pcall(UnitGUID, unit)
+    if ok and g and not ns:IsSecret(g) and type(g) == "string" and g ~= "" then
+        return g
+    end
+    return nil
+end
 
 -- 根据未命中/防御动作返回醒目配色
 local function GetActionColor(code)
@@ -429,6 +439,49 @@ local function RecordDoTSpell(spellId)
         expiresAt  = now + DOT_ACTIVE_WINDOW,
         lastTickAt = now,
     }
+    -- 精确绑定当前敌对目标的 UnitGUID（即使战斗中 C_UnitAuras 完全返回空/Secret，也能精准放行这只怪的 DoT！）
+    local targetGuid = SafeGetUnitGUID("target")
+    if targetGuid and SafeUnitCheck(UnitCanAttack, "player", "target") ~= false then
+        local entry = knownDotTargets[targetGuid]
+        if not entry then
+            entry = { expiresAt = now + 20.0, dots = {} }
+            knownDotTargets[targetGuid] = entry
+        end
+        entry.expiresAt = now + 20.0
+        entry.dots[spellId] = {
+            icon       = (icon and not ns:IsSecret(icon)) and icon or nil,
+            lastTickAt = now,
+        }
+    end
+end
+
+-- 查询某只怪是否在我们精确记录的 knownDotTargets（按 UnitGUID）中
+-- 返回: matched (bool), icon, count
+local function CheckKnownDotTarget(unit)
+    local guid = SafeGetUnitGUID(unit)
+    if not guid then return false, nil, 0 end
+    local entry = knownDotTargets[guid]
+    if not entry then return false, nil, 0 end
+    local now = GetTime()
+    if now > entry.expiresAt then
+        knownDotTargets[guid] = nil
+        return false, nil, 0
+    end
+    local count = 0
+    local bestSpellId, bestElapsed, bestIcon = nil, -1, nil
+    for sid, dinfo in pairs(entry.dots) do
+        count = count + 1
+        local el = now - (dinfo.lastTickAt or 0)
+        if el > bestElapsed then
+            bestElapsed = el
+            bestSpellId = sid
+            bestIcon = dinfo.icon
+        end
+    end
+    if bestSpellId and entry.dots[bestSpellId] then
+        entry.dots[bestSpellId].lastTickAt = now
+    end
+    return (count > 0), bestIcon, count
 end
 
 -- 检查目标/姓名板单位身上是否存在由“玩家本人”施加的【伤害性 DoT】减益光环
@@ -745,10 +798,16 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local hasOwnSwing = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW)
                 local hasOwnPet   = (ns.db.showPetDamage and lastPetSpellId and (now - lastPetSpellTime) <= SPELL_MATCH_WINDOW)
                 local hasOwnDebuff, debuffDotIcon, ownDebuffCount = InspectUnitOwnDebuff(unitTarget)
+                local hasKnownDot, knownDotIcon, knownDotCount = CheckKnownDotTarget(unitTarget)
+                if not hasOwnDebuff and hasKnownDot then
+                    hasOwnDebuff = true
+                    debuffDotIcon = knownDotIcon
+                    ownDebuffCount = knownDotCount
+                end
                 local isChannelWindow  = isChannelingDmg or ((now - lastChannelCastTime) <= 7.0)
                 local isChannelHit     = isChannelingDmg and (isTargetUnit or isTargetPlate)
                 local isSpellDmg = (not ns:IsSecret(damageType) and type(damageType) == "number" and damageType > 1)
-                -- 严格只认该单位身上实打实挂有的【玩家本人伤害性 DoT】，或服务器确认正在引导的伤害技能命中目标
+                -- 严格只认该单位身上实打实挂有的【玩家本人伤害性 DoT】/【GUID精确绑定的成功DoT】，或服务器确认正在引导的伤害技能命中目标
                 local hasOwnDot = hasOwnDebuff or isChannelHit
                 local hasOwnAction = hasOwnSpell or hasOwnBurst or hasAoEPass or hasOwnSwing or hasOwnPet or hasOwnDot
 
