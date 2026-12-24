@@ -44,7 +44,9 @@ local SPELL_MATCH_WINDOW = 1.60 -- 瞬发/有前摇/远程飞行弹道技能匹�
 local SWING_MATCH_WINDOW = 1.40 -- 玩家平砍匹配窗口（秒，兼容熊形态等事件延迟）
 local DOT_ACTIVE_WINDOW  = 24.0 -- 活跃 DoT / 引导法术持续放行窗口（秒）
 local lastDotCastTime    = 0    -- 最近一次施放 DoT / 引导技能的时间
+local lastChannelCastTime = 0   -- 最近一次施放引导/高频 AoE DoT 技能的时间
 local activeDots         = {}   -- 玩家最近施放的 DoT / 引导技能：[key] = { name, icon, appliedAt, expiresAt, lastTickAt }
+local lastDotEmitPerUnit = {}   -- 每个单位最近一次放行 DoT 跳字的时间，防止多人集火时 DoT 疯跳
 
 -- 根据未命中/防御动作返回醒目配色
 local function GetActionColor(code)
@@ -349,6 +351,23 @@ local function IsDoTOrChannelSpell(spellId)
     return false
 end
 
+local CHANNEL_KEYWORDS = {
+    "吸取生命", "吸取灵魂", "吸取法力", "地狱烈焰", "火焰之雨",
+    "精神鞭笞", "精神灼烧", "暴风雪", "奥术飞弹", "飓风", "乱射", "奉献", "枯萎凋零",
+    "Drain Life", "Drain Soul", "Drain Mana", "Hellfire", "Rain of Fire",
+    "Mind Flay", "Mind Sear", "Blizzard", "Arcane Missiles", "Hurricane", "Volley", "Consecration", "Death and Decay",
+}
+
+local function IsChannelSpellName(name)
+    if not name or ns:IsSecret(name) or type(name) ~= "string" then return false end
+    for _, kw in ipairs(CHANNEL_KEYWORDS) do
+        if name:find(kw, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
 -- 记录玩家施放的 DoT / 引导技能
 local function RecordDoTSpell(spellId)
     if not spellId or ns:IsSecret(spellId) then return end
@@ -357,6 +376,9 @@ local function RecordDoTSpell(spellId)
     local name = ns:GetSpellName(spellId)
     local icon = ns:GetSpellIcon(spellId)
     lastDotCastTime = now
+    if IsChannelSpellName(name) then
+        lastChannelCastTime = now
+    end
     activeDots[spellId] = {
         name       = name,
         icon       = (icon and not ns:IsSecret(icon)) and icon or nil,
@@ -367,11 +389,12 @@ local function RecordDoTSpell(spellId)
 end
 
 -- 检查目标/姓名板单位身上是否存在由“玩家本人”施加的减益光环（DoT）
--- 返回: hasOwnDebuff (bool), bestIcon (string/number or nil)
+-- 返回: hasOwnDebuff (bool), bestIcon (string/number or nil), count (number)
 local function InspectUnitOwnDebuff(unit)
-    if not unit or ns:IsSecret(unit) then return false, nil end
+    if not unit or ns:IsSecret(unit) then return false, nil, 0 end
     local now = GetTime()
     local found = false
+    local count = 0
     local bestIcon = nil
     local bestKey = nil
     local bestElapsed = -1
@@ -400,6 +423,7 @@ local function InspectUnitOwnDebuff(unit)
 
         if isMine then
             found = true
+            count = count + 1
             local key = (spellId and not ns:IsSecret(spellId)) and spellId or (name and not ns:IsSecret(name) and name or nil)
             local validIcon = (icon and not ns:IsSecret(icon)) and icon or nil
             if key and activeDots[key] then
@@ -418,7 +442,7 @@ local function InspectUnitOwnDebuff(unit)
     if bestKey and activeDots[bestKey] then
         activeDots[bestKey].lastTickAt = now
     end
-    return found, bestIcon
+    return found, bestIcon, count
 end
 
 -- 从本地活跃 DoT 表里按最近未跳字时间挑选兜底图标（并清理过期记录）
@@ -642,10 +666,13 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local hasAoEPass  = (now - lastAoEPassTime) <= 0.20
                 local hasOwnSwing = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW)
                 local hasOwnPet   = (ns.db.showPetDamage and lastPetSpellId and (now - lastPetSpellTime) <= SPELL_MATCH_WINDOW)
-                local hasOwnDebuff, debuffDotIcon = InspectUnitOwnDebuff(unitTarget)
+                local hasOwnDebuff, debuffDotIcon, ownDebuffCount = InspectUnitOwnDebuff(unitTarget)
                 local hasActiveDotCast = (now - lastDotCastTime) <= DOT_ACTIVE_WINDOW
+                local isChannelWindow  = (now - lastChannelCastTime) <= 7.0
                 local isSpellDmg = (not ns:IsSecret(damageType) and type(damageType) == "number" and damageType > 1)
-                local hasOwnDot = hasOwnDebuff or (hasActiveDotCast and (isTargetUnit or isTargetPlate or isSpellDmg))
+                -- 仅当该单位确实挂有玩家本人的 Debuff，或当前主目标在 DoT 窗口内时，才视为 DoT 后续候选；
+                -- 避免团本/多人打怪时把旁边没有我 DoT 的怪上的队友法术伤害也误放行！
+                local hasOwnDot = hasOwnDebuff or (hasActiveDotCast and (isTargetUnit or isTargetPlate))
                 local hasOwnAction = hasOwnSpell or hasOwnBurst or hasAoEPass or hasOwnSwing or hasOwnPet or hasOwnDot
 
                 if inCombat == false and not hasOwnAction then
@@ -665,18 +692,17 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 -- 第二道铁门：开启“尽量过滤队友伤害”时，放行与自己技能/AoE/平砍/宠物/DoT/远程弹道匹配的伤害
                 if ns.db.filterOthers then
                     local isOpener = ((now - lastCombatStartTime) <= 2.5) or ((now - lastTargetChangeTime) <= 1.5)
-                    local isRecentCastFlight = (lastPlayerSpellTime > 0 and (now - lastPlayerSpellTime) <= 3.0)
+                    local isRecentCastFlight = (lastPlayerSpellTime > 0 and (now - lastPlayerSpellTime) <= 2.2)
                     if not hasOwnAction and not (inCombat == true and (isOpener or isRecentCastFlight)) then
                         return
                     end
                 end
 
-                -- 非 AoE/DoT 爆发波次下仅保留极短 0.02s 节奏间隔，防止同帧多目标 DoT 跳字被误吞
-                local isBurstWave = hasOwnSpell or hasOwnBurst or hasAoEPass or hasOwnDot
-                if not isBurstWave and (now - lastOutgoingEmit) < 0.02 then
+                -- 非 AoE 爆发波次下保留极短节奏间隔
+                local isBurstWave = hasOwnSpell or hasOwnBurst or hasAoEPass
+                if not isBurstWave and (now - lastOutgoingEmit) < 0.04 then
                     return
                 end
-                lastOutgoingEmit = now
 
                 -- 用统一 unitKey（target 与指向它的 nameplateN 视为同一只怪）防止重复贴图标
                 local unitKey = (isTargetUnit or isTargetPlate) and "TARGET" or unitTarget
@@ -717,17 +743,34 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     icon = ns:GetAutoAttackIcon()
                     burstHitUnits[unitKey] = true
                 elseif hasOwnDot then
-                    -- 后续 DoT / 引导伤害（术士腐蚀/痛苦/献祭、暗牧痛、德鲁伊月火/割裂、盗贼毒药等）
+                    -- 按“每只怪 × 挂了几个本人 DoT”做智能跳字节流：
+                    -- 解决团本/多人打同一只怪时，队友伤害触发 UNIT_COMBAT 导致 DoT 疯跳的问题！
+                    local minInterval
+                    if isChannelWindow then
+                        minInterval = 0.90
+                    elseif ownDebuffCount >= 3 then
+                        minInterval = 0.95
+                    elseif ownDebuffCount == 2 then
+                        minInterval = 1.35
+                    else
+                        minInterval = 1.95
+                    end
+                    local lastDotT = lastDotEmitPerUnit[unitKey] or 0
+                    if (now - lastDotT) < minInterval then
+                        return
+                    end
+                    lastDotEmitPerUnit[unitKey] = now
+
                     -- 优先使用目标身上玩家本人的 Debuff 真实图标，其次使用活跃 DoT 轮换图标
                     icon = debuffDotIcon or PickBestActiveDotIcon() or icon
-                    fontScale = 0.90
-                    iconScale = 0.92
+                    fontScale = 0.88
+                    iconScale = 0.90
                 elseif tankingTarget == true and (not ns:IsSecret(damageType) and damageType == 1) then
                     icon = ns:GetAutoAttackIcon()
                     fontScale = 0.82
                     iconScale = 0.85
-                elseif ns.db.filterOthers and not isSpellDmg then
-                    -- 严格过滤模式下，仅过滤没有匹配到任何自己技能/DoT的非当前动作物理杂音
+                elseif ns.db.filterOthers then
+                    -- 严格过滤模式下，没有匹配到任何自己技能/DoT/平砍的杂音直接丢弃
                     return
                 else
                     icon = ResolveOutgoingIcon(false)
@@ -736,6 +779,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         iconScale = 0.85
                     end
                 end
+                lastOutgoingEmit = now
 
                 ns:AddMessage({
                     track        = "outgoing",
