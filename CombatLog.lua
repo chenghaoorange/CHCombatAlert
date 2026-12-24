@@ -44,6 +44,7 @@ local SPELL_MATCH_WINDOW = 1.60 -- 瞬发/有前摇/远程飞行弹道技能匹�
 local SWING_MATCH_WINDOW = 1.40 -- 玩家平砍匹配窗口（秒，兼容熊形态等事件延迟）
 local DOT_ACTIVE_WINDOW  = 24.0 -- 活跃 DoT 图标轮换记录有效期（秒）
 local lastChannelCastTime = 0   -- 最近一次施放引导/高频 AoE DoT 技能的时间
+local lastDmgDotCastTime  = 0   -- 最近一次【服务器确认成功】施放伤害性 DoT 技能的时间（兼容战斗中 aura.name/spellId 为 secret value）
 local isChannelingDmg     = false -- 是否正在引导伤害技能（服务器 CHANNEL_START 确认，STOP 立即清零）
 local channelSpellId      = nil
 local activeDots         = {}   -- 玩家最近施放的 DoT / 引导技能：[key] = { name, icon, appliedAt, expiresAt, lastTickAt }
@@ -417,6 +418,7 @@ local function RecordDoTSpell(spellId)
     local now = GetTime()
     local name = ns:GetSpellName(spellId)
     local icon = ns:GetSpellIcon(spellId)
+    lastDmgDotCastTime = now
     if IsChannelSpellName(name) then
         lastChannelCastTime = now
     end
@@ -464,25 +466,42 @@ local function InspectUnitOwnDebuff(unit)
         end
 
         if isMine then
-            -- 严格校验：只把真正的伤害性 DoT 计入，元素诅咒/虚弱诅咒/猎人印记等绝不触发假伤害！
+            -- 严格校验：能读到非 secret 的 spellId/name 时，排除元素诅咒等无伤害 Debuff；
+            -- 若战斗中 aura.spellId 与 aura.name 均为 Secret Value（WoW Forever 16001 受限机制），
+            -- 则结合“最近确实成功施放过伤害性 DoT（lastDmgDotCastTime）”作为双保险放行，
+            -- 既不会因秘密值把真 DoT 全吞掉，也不会把只上了元素诅咒或不在视野的目标误放！
             local isDamageDot = false
-            if spellId and not ns:IsSecret(spellId) then
+            local hasReadableId = (spellId and not ns:IsSecret(spellId))
+            local hasReadableName = (name and not ns:IsSecret(name) and type(name) == "string")
+
+            if hasReadableId then
                 if not IsNonDamageSpell(spellId) and IsDoTOrChannelSpell(spellId) then
                     isDamageDot = true
                 end
-            elseif name and not ns:IsSecret(name) and type(name) == "string" then
-                for _, kw in ipairs(DOT_KEYWORDS) do
+            elseif hasReadableName then
+                local isNonDmg = false
+                for _, kw in ipairs(NON_DAMAGE_KEYWORDS) do
                     if name:find(kw, 1, true) then
-                        isDamageDot = true
+                        isNonDmg = true
                         break
                     end
                 end
+                if not isNonDmg then
+                    for _, kw in ipairs(DOT_KEYWORDS) do
+                        if name:find(kw, 1, true) then
+                            isDamageDot = true
+                            break
+                        end
+                    end
+                end
+            elseif (now - lastDmgDotCastTime) <= DOT_ACTIVE_WINDOW then
+                isDamageDot = true
             end
 
             if isDamageDot then
                 found = true
                 count = count + 1
-                local key = (spellId and not ns:IsSecret(spellId)) and spellId or (name and not ns:IsSecret(name) and name or nil)
+                local key = hasReadableId and spellId or (hasReadableName and name or nil)
                 local validIcon = (icon and not ns:IsSecret(icon)) and icon or nil
                 if key and activeDots[key] then
                     local elapsed = now - (activeDots[key].lastTickAt or 0)

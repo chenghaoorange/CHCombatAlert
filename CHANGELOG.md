@@ -1,5 +1,14 @@
 # 更新日志 (Changelog)
 
+## v2.5.9 (2026-12-24)
+
+### 关键修复：兼容战斗中 Secret Aura 字段，恢复 DoT 正常显示
+- **修复 `InspectUnitOwnDebuff` 在 Secret Value 环境下误吞真 DoT 的问题**：WoW Forever (`16001`) 战斗中 `C_UnitAuras.GetAuraDataByIndex(unit, i, "HARMFUL|PLAYER")` 返回的 `spellId` 与 `name` 可能为 Secret Value，导致上一版的严格名字校验把所有真实 DoT 都误判为 `false`。
+- **双保险识别**：
+  - 当 `spellId`/`name` 可读时，严格过滤 `元素诅咒` 等无伤害 Debuff，仅放行伤害性 DoT；
+  - 当 `spellId`/`name` 为 Secret Value 时，结合服务器确认成功施放过伤害性 DoT 的 `lastDmgDotCastTime` 状态放行（只挂辅助诅咒或施法失败时不会触发假伤害）。
+- 同步 `Config.lua` 内 `ns.version` 为 `2.5.9`。
+
 ## v2.5.8 (2026-12-24)
 
 ### 引导与 DoT 技能补全修复
