@@ -639,6 +639,10 @@ function ns:AddMessage(opts)
     if opts.isCrit and critStyle == "sticky" then
         densityDurMult = densityDurMult * 1.22
     end
+    if opts.isDot then
+        -- DoT 跳字频率较低，略微延长停留时间以便阅读
+        densityDurMult = densityDurMult * 1.28
+    end
 
     local item = AcquireItem(UIParent)
     item.elapsed = 0

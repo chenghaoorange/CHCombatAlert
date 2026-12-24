@@ -712,7 +712,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local matchedSwing = hasOwnSwing
                 local matchedPet   = hasOwnPet
 
-                local icon, isPet, fontScale, iconScale = ns:GetAutoAttackIcon(), false, 1.0, 1.0
+                local icon, isPet, fontScale, iconScale, isDotTick = ns:GetAutoAttackIcon(), false, 1.0, 1.0, false
                 if matchedSpell then
                     icon = ns:GetSpellIcon(lastPlayerSpellId) or icon
                     -- 仅群体 AoE 技能（如挥击/顺劈/奥爆/旋风斩/奉献）才开启多目标图标共享窗口；
@@ -765,6 +765,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     icon = debuffDotIcon or PickBestActiveDotIcon() or icon
                     fontScale = 0.88
                     iconScale = 0.90
+                    isDotTick = true
                 elseif tankingTarget == true and (not ns:IsSecret(damageType) and damageType == 1) then
                     icon = ns:GetAutoAttackIcon()
                     fontScale = 0.82
@@ -790,6 +791,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     isCrit       = isCrit,
                     fontScale    = fontScale,
                     iconScale    = iconScale,
+                    isDot        = isDotTick,
                     plateUnit    = isPlate and unitTarget or nil,
                     isMainTarget = (isTargetUnit or isTargetPlate) and true or false,
                 })
