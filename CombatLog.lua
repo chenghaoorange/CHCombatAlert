@@ -873,12 +873,32 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     isMainTarget = (isTargetUnit or isTargetPlate) and true or false,
                 })
             elseif (flag == "ABSORB" or flag == "BLOCK" or flag == "RESIST") and ns.db.showMisses then
-                EmitCombatWord("outgoing", flag, GetActionOffset(flag), 0.92)
+                local hasOwnSpell = (lastPlayerSpellId and (now - lastPlayerSpellTime) <= SPELL_MATCH_WINDOW)
+                local hasOwnSwing = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW)
+                local allowFlag = false
+                if flag == "BLOCK" then
+                    allowFlag = hasOwnSwing and true or false
+                else
+                    allowFlag = (hasOwnSpell or hasOwnSwing or isChannelingDmg) and true or false
+                end
+                if not ns.db.filterOthers or allowFlag then
+                    if flag == "BLOCK" and hasOwnSwing then swingAvailable = false end
+                    EmitCombatWord("outgoing", flag, GetActionOffset(flag), 0.92)
+                end
             end
         elseif ns.db.showMisses and (isTargetUnit or isTargetPlate) then
             local label = ACTION_LABELS[action]
             if label then
-                EmitCombatWord("outgoing", action, GetActionOffset(action), 0.92)
+                local hasOwnSpell = (lastPlayerSpellId and (now - lastPlayerSpellTime) <= SPELL_MATCH_WINDOW)
+                local hasOwnSwing = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW)
+                -- 物理近战专属动作（躲闪/招架/格挡/偏斜）：仅玩家本人刚发起平砍时才显示，
+                -- 彻底过滤团本/队伍里其他近战玩家打出的躲闪/招架/格挡！
+                local isMeleeWord = (action == "DODGE" or action == "PARRY" or action == "BLOCK" or action == "DEFLECT")
+                local allowWord = isMeleeWord and hasOwnSwing or (hasOwnSpell or hasOwnSwing or isChannelingDmg)
+                if not ns.db.filterOthers or allowWord then
+                    if isMeleeWord and hasOwnSwing then swingAvailable = false end
+                    EmitCombatWord("outgoing", action, GetActionOffset(action), 0.92)
+                end
             end
         end
     end
