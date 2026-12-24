@@ -631,6 +631,10 @@ function ns:AddMessage(opts)
         end
     end
 
+    if opts.iconScale then
+        iconBoost = iconBoost * opts.iconScale
+    end
+
     if opts.isCrit and critStyle == "sticky" then
         densityDurMult = densityDurMult * 1.22
     end
@@ -939,6 +943,8 @@ function ns:RunTestDemo()
             text         = ns:FormatNumber(1184),
             color        = ns.Colors.physical,
             icon         = swordIcon,
+            fontScale    = 0.82,
+            iconScale    = 0.85,
             isMainTarget = true,
         })
     end)
