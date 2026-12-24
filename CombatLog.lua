@@ -66,6 +66,18 @@ local function GetActionOffset(code)
     return 0                                  -- 闪避/打断：正上方居中
 end
 
+-- 玩家自身被打击/防御特殊效果横向错开偏移（位于玩家左侧 incoming 轨道）
+local function GetIncomingActionOffset(code)
+    if code == "DODGE" then return -24 end
+    if code == "PARRY" then return -12 end
+    if code == "BLOCK" then return -58 end
+    if code == "MISS"  then return -16 end
+    if code == "RESIST" then return -28 end
+    if code == "ABSORB" then return -8 end
+    if code == "IMMUNE" then return -16 end
+    return 0
+end
+
 -- 活跃 HoT 光环追踪表：[spellId/name] = { icon, tickInterval, lastTickAt, name }
 local activeHoTs = {}
 
@@ -194,6 +206,7 @@ local function EmitCombatWord(track, code, xOffset, fontScale)
         text      = label,
         color     = GetActionColor(code),
         fontScale = fontScale or 1.05,
+        fontFlags = (track == "incoming") and "THICKOUTLINE" or nil,
         box       = true,
         xOffset   = xOffset or 0,
     })
@@ -370,12 +383,13 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 end
                 if ns.db.showMisses then
                     ns:AddMessage({
-                        track     = "outgoing",
+                        track     = "incoming",
                         text      = blockText,
                         color     = ns.Colors.block,
-                        fontScale = 0.88,
+                        fontScale = 0.96,
+                        fontFlags = "THICKOUTLINE",
                         box       = true,
-                        xOffset   = -45,
+                        xOffset   = GetIncomingActionOffset("BLOCK"),
                     })
                 end
                 if ShouldShowAmount(amount) then
@@ -399,7 +413,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 })
             elseif (flag == "ABSORB" or flag == "RESIST") and ns.db.showMisses then
                 if flag == "ABSORB" and not ns.db.showAbsorbs then return end
-                EmitCombatWord("outgoing", flag, GetActionOffset(flag), 0.88)
+                EmitCombatWord("incoming", flag, GetIncomingActionOffset(flag), 0.98)
             end
         elseif action == "HEAL" then
             if ShouldShowAmount(amount) then
@@ -441,7 +455,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
             local label = ACTION_LABELS[action]
             if label then
                 if action == "ABSORB" and not ns.db.showAbsorbs then return end
-                EmitCombatWord("outgoing", action, GetActionOffset(action), 0.88)
+                EmitCombatWord("incoming", action, GetIncomingActionOffset(action), 0.98)
             end
         end
         return

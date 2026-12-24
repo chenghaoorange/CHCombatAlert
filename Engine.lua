@@ -241,6 +241,7 @@ local function ReleaseItem(item)
     item.text:SetText("")
     item.isSecret = false
     item.hasBox = false
+    item.fontFlags = nil
     item.lastFontSize = nil
     item.staticFont = false
     item.anchorFrame = nil
@@ -391,7 +392,7 @@ local function StepItemVisuals(item, progress, baseAlpha)
 
         local curFontSize = math.max(11, fontSize)
         if not item.lastFontSize or math.abs(curFontSize - item.lastFontSize) >= 0.4 then
-            local flags = ns:GetFontFlags()
+            local flags = item.fontFlags or ns:GetFontFlags()
             item.text:SetFont(ns.db.fontFace or STANDARD_TEXT_FONT, curFontSize, flags)
             item.lastFontSize = curFontSize
             LayoutItem(item, curFontSize)
@@ -660,14 +661,32 @@ function ns:AddMessage(opts)
     item.lastFontSize = item.baseFontSize
     item.staticFont = (trackKey == "alerts" or trackKey == "gain" or opts.box == true) and not opts.isCrit
 
-    local flags = ns:GetFontFlags()
+    local flags = opts.fontFlags
+    if not flags then
+        if trackKey == "incoming" then
+            -- 玩家自身受击与防御/未命中特殊状态：强制描边，与默认无描边的打怪输出明显区分
+            if opts.box or opts.isCrit then
+                flags = "THICKOUTLINE"
+            else
+                flags = "OUTLINE"
+            end
+        else
+            flags = ns:GetFontFlags()
+        end
+    end
+    item.fontFlags = flags
     local r, g, b, a = UnpackColor(opts.color)
 
     item.text:SetFont(ns.db.fontFace or STANDARD_TEXT_FONT, item.baseFontSize, flags)
     local estChars = ApplyItemText(item.text, opts, item.isSecret)
     item.text:SetTextColor(r, g, b, a)
-    item.text:SetShadowOffset(1.5, -1.5)
-    item.text:SetShadowColor(0, 0, 0, 0.92)
+    if trackKey == "incoming" then
+        item.text:SetShadowOffset(2.0, -2.0)
+        item.text:SetShadowColor(0.35, 0.00, 0.00, 0.96)
+    else
+        item.text:SetShadowOffset(1.5, -1.5)
+        item.text:SetShadowColor(0, 0, 0, 0.92)
+    end
 
     -- 计算文字宽度（Secret Value 安全估算，非 Secret 精确读取）
     if item.isSecret or (opts.format ~= nil) then
@@ -700,8 +719,14 @@ function ns:AddMessage(opts)
 
     item.hasBox = opts.box and true or false
     if item.hasBox then
-        item:SetBackdropColor(0.05, 0.04, 0.03, 0.88)
-        item:SetBackdropBorderColor(r, g, b, 0.95)
+        if trackKey == "incoming" then
+            -- 玩家自身被攻击/防御特殊徽章：暗红底色 + 100% 亮色边框，一眼区分于打怪输出
+            item:SetBackdropColor(math.max(0.20, r * 0.24), g * 0.06, b * 0.08, 0.92)
+            item:SetBackdropBorderColor(r, g, b, 1.00)
+        else
+            item:SetBackdropColor(0.05, 0.04, 0.03, 0.88)
+            item:SetBackdropBorderColor(r, g, b, 0.95)
+        end
     else
         item:SetBackdropColor(0, 0, 0, 0)
         item:SetBackdropBorderColor(0, 0, 0, 0)
@@ -988,6 +1013,17 @@ function ns:RunTestDemo()
             fontScale = 0.92,
             box       = true,
             xOffset   = -88,
+        })
+    end)
+
+    C_Timer.After(0.68, function()
+        ns:AddMessage({
+            track     = "incoming",
+            text      = "未命中",
+            color     = ns.Colors.miss,
+            fontScale = 0.98,
+            box       = true,
+            xOffset   = -18,
         })
     end)
 
