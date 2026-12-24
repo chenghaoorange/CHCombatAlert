@@ -42,8 +42,7 @@ local lastOutgoingEmit = 0      -- 防止密集同帧涌入过多数字堆成一
 local AOE_BURST_WINDOW = 0.40   -- 同一波 AoE 伤害在 0.40s 内到达时，每只怪各复用 1 次该技能图标
 local SPELL_MATCH_WINDOW = 1.60 -- 瞬发/有前摇/远程飞行弹道技能匹配窗口（秒）
 local SWING_MATCH_WINDOW = 1.40 -- 玩家平砍匹配窗口（秒，兼容熊形态等事件延迟）
-local DOT_ACTIVE_WINDOW  = 24.0 -- 活跃 DoT / 引导法术持续放行窗口（秒）
-local lastDotCastTime    = 0    -- 最近一次施放 DoT / 引导技能的时间
+local DOT_ACTIVE_WINDOW  = 24.0 -- 活跃 DoT 图标轮换记录有效期（秒）
 local lastChannelCastTime = 0   -- 最近一次施放引导/高频 AoE DoT 技能的时间
 local activeDots         = {}   -- 玩家最近施放的 DoT / 引导技能：[key] = { name, icon, appliedAt, expiresAt, lastTickAt }
 local lastDotEmitPerUnit = {}   -- 每个单位最近一次放行 DoT 跳字的时间，防止多人集火时 DoT 疯跳
@@ -368,14 +367,54 @@ local function IsChannelSpellName(name)
     return false
 end
 
+-- 无伤害纯工具 / 诅咒 / 控制 / Buff 技能黑名单（绝不触发伤害数字或误贴图标！）
+-- 注意：精准写出“元素诅咒/虚弱诅咒”等，绝不误伤伤害技能“痛苦诅咒/厄运诅咒”！
+local NON_DAMAGE_KEYWORDS = {
+    -- 术士无伤害诅咒与工具
+    "元素诅咒", "暗影诅咒", "鲁莽诅咒", "虚弱诅咒", "语言诅咒", "疲劳诅咒",
+    "解除诅咒", "驱散诅咒", "恐惧", "放逐", "奴役恶魔", "生命分流", "黑暗契约",
+    "魔甲术", "邪甲术", "恶魔皮肤", "侦测隐形", "魔息术", "治疗石", "灵魂石",
+    "灵魂碎裂", "召唤", "暗影防护", "感知",
+    "Curse of the Elements", "Curse of Shadow", "Curse of Recklessness",
+    "Curse of Weakness", "Curse of Tongues", "Curse of Exhaustion",
+    "Remove Curse", "Fear", "Banish", "Enslave Demon", "Life Tap", "Dark Pact",
+    -- 通用无伤害辅助 / Buff / 控场 / 姿态 / 减伤 / 驱散 / 猎人印记等
+    "嘲讽", "低吼", "盾墙", "破釜沉舟", "狂暴之怒", "战斗怒吼", "命令怒吼",
+    "挫志怒吼", "挑战怒吼", "盾牌格挡", "法术反射", "变形术", "闷棍", "致盲",
+    "闪现", "唤醒", "寒冰屏障", "寒冰护体", "法力护盾", "魔法抑制", "魔法增效",
+    "驱散", "净化", "清洁", "消毒", "圣盾", "保护祝福", "自由祝福", "牺牲祝福",
+    "拯救祝福", "王者祝福", "力量祝福", "智慧祝福", "庇护祝福", "野性印记",
+    "真言术：韧", "真言术:韧", "真言术：盾", "真言术:盾", "心灵之火", "渐隐",
+    "心灵尖啸", "沉默", "精神控制", "猎人印记", "假死", "威慑", "逃脱",
+    "守护", "水下呼吸", "追踪", "潜行", "消失", "疾跑", "闪避",
+    "战栗图腾", "净化图腾", "大地之力图腾", "风怒图腾", "治疗之泉", "法力之泉", "根基图腾",
+    "复活", "复生", "起死回生", "传送门", "炉石", "制造", "附魔", "采集",
+    "形态", "姿态", "变身", "光环",
+    "Taunt", "Growl", "Shield Wall", "Last Stand", "Polymorph", "Sap", "Blind",
+    "Blink", "Evocation", "Ice Block", "Ice Barrier", "Mana Shield", "Dispel",
+    "Cleanse", "Hunter's Mark", "Feign Death", "Stealth", "Vanish", "Sprint", "Evasion",
+}
+
+local function IsNonDamageSpell(spellId)
+    if not spellId or ns:IsSecret(spellId) then return false end
+    local name = ns:GetSpellName(spellId)
+    if not name or ns:IsSecret(name) or type(name) ~= "string" then return false end
+    for _, kw in ipairs(NON_DAMAGE_KEYWORDS) do
+        if name:find(kw, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
 -- 记录玩家施放的 DoT / 引导技能
 local function RecordDoTSpell(spellId)
     if not spellId or ns:IsSecret(spellId) then return end
+    if IsNonDamageSpell(spellId) then return end
     if not IsDoTOrChannelSpell(spellId) then return end
     local now = GetTime()
     local name = ns:GetSpellName(spellId)
     local icon = ns:GetSpellIcon(spellId)
-    lastDotCastTime = now
     if IsChannelSpellName(name) then
         lastChannelCastTime = now
     end
@@ -388,8 +427,9 @@ local function RecordDoTSpell(spellId)
     }
 end
 
--- 检查目标/姓名板单位身上是否存在由“玩家本人”施加的减益光环（DoT）
--- 返回: hasOwnDebuff (bool), bestIcon (string/number or nil), count (number)
+-- 检查目标/姓名板单位身上是否存在由“玩家本人”施加的【伤害性 DoT】减益光环
+-- （排除元素诅咒/虚弱诅咒/猎人印记等无伤害 Debuff，避免因挂了辅助诅咒而误放队友伤害！）
+-- 返回: hasOwnDmgDot (bool), bestIcon (string/number or nil), count (number)
 local function InspectUnitOwnDebuff(unit)
     if not unit or ns:IsSecret(unit) then return false, nil, 0 end
     local now = GetTime()
@@ -422,19 +462,36 @@ local function InspectUnitOwnDebuff(unit)
         end
 
         if isMine then
-            found = true
-            count = count + 1
-            local key = (spellId and not ns:IsSecret(spellId)) and spellId or (name and not ns:IsSecret(name) and name or nil)
-            local validIcon = (icon and not ns:IsSecret(icon)) and icon or nil
-            if key and activeDots[key] then
-                local elapsed = now - (activeDots[key].lastTickAt or 0)
-                if elapsed > bestElapsed then
-                    bestElapsed = elapsed
-                    bestKey = key
-                    bestIcon = validIcon or activeDots[key].icon
+            -- 严格校验：只把真正的伤害性 DoT 计入，元素诅咒/虚弱诅咒/猎人印记等绝不触发假伤害！
+            local isDamageDot = false
+            if spellId and not ns:IsSecret(spellId) then
+                if not IsNonDamageSpell(spellId) and IsDoTOrChannelSpell(spellId) then
+                    isDamageDot = true
                 end
-            elseif not bestIcon and validIcon then
-                bestIcon = validIcon
+            elseif name and not ns:IsSecret(name) and type(name) == "string" then
+                for _, kw in ipairs(DOT_KEYWORDS) do
+                    if name:find(kw, 1, true) then
+                        isDamageDot = true
+                        break
+                    end
+                end
+            end
+
+            if isDamageDot then
+                found = true
+                count = count + 1
+                local key = (spellId and not ns:IsSecret(spellId)) and spellId or (name and not ns:IsSecret(name) and name or nil)
+                local validIcon = (icon and not ns:IsSecret(icon)) and icon or nil
+                if key and activeDots[key] then
+                    local elapsed = now - (activeDots[key].lastTickAt or 0)
+                    if elapsed > bestElapsed then
+                        bestElapsed = elapsed
+                        bestKey = key
+                        bestIcon = validIcon or activeDots[key].icon
+                    end
+                elseif not bestIcon and validIcon then
+                    bestIcon = validIcon
+                end
             end
         end
     end
@@ -667,12 +724,10 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local hasOwnSwing = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW)
                 local hasOwnPet   = (ns.db.showPetDamage and lastPetSpellId and (now - lastPetSpellTime) <= SPELL_MATCH_WINDOW)
                 local hasOwnDebuff, debuffDotIcon, ownDebuffCount = InspectUnitOwnDebuff(unitTarget)
-                local hasActiveDotCast = (now - lastDotCastTime) <= DOT_ACTIVE_WINDOW
                 local isChannelWindow  = (now - lastChannelCastTime) <= 7.0
                 local isSpellDmg = (not ns:IsSecret(damageType) and type(damageType) == "number" and damageType > 1)
-                -- 仅当该单位确实挂有玩家本人的 Debuff，或当前主目标在 DoT 窗口内时，才视为 DoT 后续候选；
-                -- 避免团本/多人打怪时把旁边没有我 DoT 的怪上的队友法术伤害也误放行！
-                local hasOwnDot = hasOwnDebuff or (hasActiveDotCast and (isTargetUnit or isTargetPlate))
+                -- 严格只认该单位身上实打实挂有的【玩家本人伤害性 DoT】，绝不再因全局记录或元素诅咒等无伤害 Debuff 误放队友伤害！
+                local hasOwnDot = hasOwnDebuff
                 local hasOwnAction = hasOwnSpell or hasOwnBurst or hasAoEPass or hasOwnSwing or hasOwnPet or hasOwnDot
 
                 if inCombat == false and not hasOwnAction then
@@ -689,11 +744,10 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     lastTargetHitUnit = unitTarget
                 end
 
-                -- 第二道铁门：开启“尽量过滤队友伤害”时，放行与自己技能/AoE/平砍/宠物/DoT/远程弹道匹配的伤害
+                -- 第二道铁门：开启“尽量过滤队友伤害”时，仅放行真正匹配自己成功施法/AoE/平砍/宠物/本人伤害性 DoT 的伤害
+                -- （彻底移除无动作的 isOpener 放行，避免不在视野/未出手时满屏弹出队友伤害！）
                 if ns.db.filterOthers then
-                    local isOpener = ((now - lastCombatStartTime) <= 2.5) or ((now - lastTargetChangeTime) <= 1.5)
-                    local isRecentCastFlight = (lastPlayerSpellTime > 0 and (now - lastPlayerSpellTime) <= 2.2)
-                    if not hasOwnAction and not (inCombat == true and (isOpener or isRecentCastFlight)) then
+                    if not hasOwnAction then
                         return
                     end
                 end
@@ -831,6 +885,8 @@ SafeRegisterEvent(eventFrame, "UNIT_COMBAT")
 SafeRegisterEvent(eventFrame, "UNIT_AURA")
 SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_SENT")
 SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_SUCCEEDED")
+SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_FAILED")
+SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_INTERRUPTED")
 SafeRegisterEvent(eventFrame, "COMBAT_TEXT_UPDATE")
 SafeRegisterEvent(eventFrame, "PLAYER_SWING")
 
@@ -863,15 +919,22 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
     elseif event == "UNIT_COMBAT" then
         OnUnitCombat(arg1, arg2, arg3, arg4, arg5)
     elseif event == "UNIT_SPELLCAST_SENT" then
-        -- 提前记录玩家发起的技能（arg1=unit, arg2=target, arg3=castGUID, arg4=spellId）
+        -- 不再在 UNIT_SPELLCAST_SENT（客户端发起请求）时写入伤害技能！
+        -- 因为“目标不在视野中 / 超出距离 / 被打断”也会触发 SENT，导致把队友伤害误当成自己的技能显示！
+        -- 仅对治疗技能做轻量记录，攻击技能严格等服务器确认 UNIT_SPELLCAST_SUCCEEDED。
         local unit, spellId = arg1, arg4
         if not ns:IsSecret(unit) and unit == "player" and not ns:IsSecret(spellId) and spellId then
             if IsHealingSpell(spellId) then
                 lastHealSpellId = spellId
                 lastHealSpellTime = GetTime()
-            else
-                lastPlayerSpellId = spellId
-                lastPlayerSpellTime = GetTime()
+            end
+        end
+    elseif event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED" then
+        local unit, _, spellId = arg1, arg2, arg3
+        if not ns:IsSecret(unit) and unit == "player" then
+            if not ns:IsSecret(spellId) and spellId and spellId == lastPlayerSpellId then
+                lastPlayerSpellId = nil
+                lastPlayerSpellTime = 0
             end
         end
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
@@ -881,7 +944,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                 if IsHealingSpell(spellId) then
                     lastHealSpellId = spellId
                     lastHealSpellTime = GetTime()
-                else
+                elseif not IsNonDamageSpell(spellId) then
                     lastPlayerSpellId = spellId
                     lastPlayerSpellTime = GetTime()
                     RecordDoTSpell(spellId)
@@ -890,8 +953,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                     ns:TrackSpellCooldown(spellId)
                 end
             elseif unit == "pet" then
-                lastPetSpellId = spellId
-                lastPetSpellTime = GetTime()
+                if not IsNonDamageSpell(spellId) then
+                    lastPetSpellId = spellId
+                    lastPetSpellTime = GetTime()
+                end
             end
         end
     elseif event == "PLAYER_SWING" then

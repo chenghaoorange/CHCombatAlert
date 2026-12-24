@@ -1,5 +1,13 @@
 # 更新日志 (Changelog)
 
+## v2.5.7 (2026-12-24)
+
+### 重要修复：彻底根治“不在视野/未出手”及“无伤害技能”假伤害显示
+- **不再在 `UNIT_SPELLCAST_SENT` 记录攻击技能**：仅在服务器确认施法成功的 **`UNIT_SPELLCAST_SUCCEEDED`** 中记录，并新增 `UNIT_SPELLCAST_FAILED` / `UNIT_SPELLCAST_INTERRUPTED` 清理，彻底解决“目标不在视野中 / 超出距离 / 施法失败”却误弹队友伤害的问题。
+- **新增无伤害技能精准黑名单（`NON_DAMAGE_KEYWORDS`）**：过滤 `元素诅咒`、`暗影诅咒`、`鲁莽诅咒`、`虚弱诅咒`、`语言诅咒`、`疲劳诅咒`、`恐惧`、`生命分流`、`猎人印记`、`嘲讽`、`变形术`、各类祝福/护盾/姿态/Buff/驱散等无伤害技能（精准保留伤害技能 `痛苦诅咒`、`厄运诅咒`），不再误弹假伤害数字。
+- **严格校验目标上的本人伤害性 DoT**：`InspectUnitOwnDebuff` 仅计入真正的伤害性 DoT（不再把元素诅咒等辅助 Debuff 当成 DoT），并移除全局 `lastDotCastTime` 与无动作 `isOpener` 的误放行逻辑。
+- 同步 `Config.lua` 内 `ns.version` 为 `2.5.7`。
+
 ## v2.5.6 (2026-12-24)
 
 ### 显示体验优化
