@@ -248,7 +248,7 @@ local function ReleaseItem(item)
     item.anchorTopFallback = false
     item.alphaMult = 1.0
     item.motionMode = "fountain"
-    item.critStyle = "pop"
+    item.critStyle = "sticky"
     table.insert(itemPool, item)
 end
 
@@ -580,7 +580,7 @@ function ns:AddMessage(opts)
     end
 
     local motionMode = (trackKey == "outgoing" and not opts.box) and (ns.db.motionStyle or "fountain") or "fountain"
-    local critStyle = ns.db.critStyle or "pop"
+    local critStyle = ns.db.critStyle or "sticky"
     local dirSign = (def.dir == "DOWN") and -1 or 1
     local spacingY = (ns.db.lineSpacing or 36) * (opts.isCrit and 1.15 or 1.0)
     local spacingX = 76
@@ -805,7 +805,7 @@ function ns:AttachLivePreview(stageFrame)
         local s = PREVIEW_SAMPLES[previewStep]
 
         local motionMode = ns.db.motionStyle or "fountain"
-        local critStyle = ns.db.critStyle or "pop"
+        local critStyle = ns.db.critStyle or "sticky"
         local color
         if s.isCrit then
             color = ns.Colors.crit

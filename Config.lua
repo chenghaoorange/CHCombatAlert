@@ -5,7 +5,7 @@
 local ADDON_NAME, ns = ...
 ns.addonName = ADDON_NAME
 ns.version = "2.5.0"
-ns.DB_VERSION = 15
+ns.DB_VERSION = 16
 
 -- 默认颜色表（RGBA）
 ns.Colors = {
@@ -118,9 +118,9 @@ ns.MotionStyles = {
 
 -- 暴击强调风格说明
 ns.CritStyles = {
-    { key = "pop",    label = "弹性炸裂", desc = "三段式弹簧放大回弹，清晰干脆（默认推荐）" },
+    { key = "pop",    label = "弹性炸裂", desc = "三段式弹簧放大回弹，清晰干脆" },
     { key = "shake",  label = "震动冲击", desc = "ClassicFCT 招牌：放大弹出瞬间伴随高频微幅打击震动" },
-    { key = "sticky", label = "悬停醒目", desc = "MSBT 招牌：暴击在黄金阅读区悬停更久，醒目易读" },
+    { key = "sticky", label = "悬停醒目", desc = "MSBT 招牌：暴击在黄金阅读区悬停更久，醒目易读（默认推荐）" },
 }
 
 -- 内置三种预设：紧凑 / 均衡 / 大字
@@ -203,10 +203,10 @@ ns.Defaults = {
 
     -- 外观与动画（v2.5 增强）
     motionStyle      = "fountain", -- "fountain" | "split" | "burst" | "classic"
-    critStyle        = "pop",      -- "pop" | "shake" | "sticky"
+    critStyle        = "sticky",   -- "pop" | "shake" | "sticky"
     critMark         = false,      -- 暴击数字后附加 "!" 感叹号
     iconSide         = "LEFT",     -- "LEFT" | "RIGHT"
-    outlineMode      = "OUTLINE",  -- "OUTLINE" | "THICKOUTLINE" | "NONE"
+    outlineMode      = "NONE",     -- "OUTLINE" | "THICKOUTLINE" | "NONE"
     offTargetAlpha   = 0.78,       -- 副目标透明度（突出当前主目标）
     plateAnchor      = true,       -- 副目标 AoE 直接锚定到对应怪物姓名板上方
 
@@ -217,8 +217,8 @@ ns.Defaults = {
     showOverheal     = false,
     showMisses       = true,
     showAbsorbs      = true,
-    numberFormat     = "plain",    -- "plain" | "comma" | "short"
-    useOutline       = true,
+    numberFormat     = "short",    -- "plain" | "comma" | "short"
+    useOutline       = false,
     fontFace         = STANDARD_TEXT_FONT,
     alpha            = 1.0,
     fontSize         = 30,
@@ -322,11 +322,18 @@ function ns:InitDB()
     ApplyDefaults(CHCombatAlert_DB, ns.Defaults)
     ns.db = CHCombatAlert_DB
 
-    -- 平滑迁移：从 v14 升级到 v15 时保留用户已调好的轨道位置与速度，仅开启法术系别配色等新特性
+    -- 平滑迁移：保留用户已调好的轨道位置与速度，升级至新默认视觉风格
     if prevVersion < ns.DB_VERSION then
         ns.db.dbVersion = ns.DB_VERSION
         if prevVersion < 14 then
             ns:ApplyPreset(ns.db.preset or "balanced")
+        end
+        if prevVersion < 16 then
+            ns.db.critStyle = "sticky"
+            ns.db.outlineMode = "NONE"
+            ns.db.useOutline = false
+            ns.db.showSchoolColors = true
+            ns.db.numberFormat = "short"
         end
         if ns.db.outlineMode == nil then
             ns.db.outlineMode = ns.db.useOutline and "OUTLINE" or "NONE"
@@ -335,7 +342,7 @@ function ns:InitDB()
 end
 
 function ns:GetFontFlags()
-    if not ns.db then return "OUTLINE" end
+    if not ns.db then return "" end
     local mode = ns.db.outlineMode
     if mode == "THICKOUTLINE" then
         return "THICKOUTLINE"
@@ -412,7 +419,7 @@ end
 -- 对于 Secret Value，调用暴雪 C 级原生函数 BreakUpLargeNumbers / AbbreviateLargeNumbers 安全转换
 function ns:FormatNumber(num)
     if num == nil then return "0" end
-    local fmt = (ns.db and ns.db.numberFormat) or "plain"
+    local fmt = (ns.db and ns.db.numberFormat) or "short"
 
     if ns:IsSecret(num) then
         if fmt == "comma" and BreakUpLargeNumbers then
@@ -452,7 +459,7 @@ function ns:FormatDPS(num)
         return tostring(num)
     end
     local rounded = math.floor(num + 0.5)
-    local fmt = (ns.db and ns.db.numberFormat) or "plain"
+    local fmt = (ns.db and ns.db.numberFormat) or "short"
     if fmt == "comma" then
         return FormatComma(rounded)
     end

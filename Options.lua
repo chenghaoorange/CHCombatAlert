@@ -195,10 +195,10 @@ function ns:RefreshOptions()
 
     HighlightGroup(panel.presetButtons, ns.db.preset)
     HighlightGroup(panel.motionButtons, ns.db.motionStyle or "fountain")
-    HighlightGroup(panel.critButtons,   ns.db.critStyle or "pop")
-    HighlightGroup(panel.outlineButtons, ns.db.outlineMode or "OUTLINE")
+    HighlightGroup(panel.critButtons,   ns.db.critStyle or "sticky")
+    HighlightGroup(panel.outlineButtons, ns.db.outlineMode or "NONE")
     HighlightGroup(panel.iconSideButtons, ns.db.iconSide or "LEFT")
-    HighlightGroup(panel.fmtButtons,    ns.db.numberFormat or "plain")
+    HighlightGroup(panel.fmtButtons,    ns.db.numberFormat or "short")
 
     if panel.lockBtn then
         panel.lockBtn:SetText(ns:AreTracksUnlocked() and "锁定轨道位置" or "解锁拖动轨道")
