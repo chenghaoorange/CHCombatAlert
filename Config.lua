@@ -4,8 +4,8 @@
 
 local ADDON_NAME, ns = ...
 ns.addonName = ADDON_NAME
-ns.version = "2.5.11"
-ns.DB_VERSION = 16
+ns.version = "2.6.0"
+ns.DB_VERSION = 17
 
 -- 默认颜色表（RGBA）
 ns.Colors = {
@@ -127,15 +127,15 @@ ns.CritStyles = {
 ns.Presets = {
     compact = {
         name = "紧凑",
-        desc = "字号偏小、节奏轻快，适合小屏幕或高密度团战",
+        desc = "字号适中、节奏轻快，适合小屏幕或高密度团战",
         settings = {
-            fontSize     = 24,
-            critScale    = 1.28,
-            iconScale    = 0.92,
-            lineSpacing  = 26,
+            fontSize     = 28,
+            critScale    = 1.32,
+            iconScale    = 1.00,
+            lineSpacing  = 32,
             scrollSpeed  = 1.00,
-            duration     = 1.18,
-            scrollHeight = 110,
+            duration     = 1.22,
+            scrollHeight = 128,
             maxLines     = 10,
             tracks = {
                 outgoing = { x =    0, y = 125 },
@@ -149,15 +149,15 @@ ns.Presets = {
     },
     balanced = {
         name = "均衡",
-        desc = "扇形随机分布 + 连续渐进加速，主次分明，动感十足",
+        desc = "近战远程兼顾，字体图标清晰饱满，主次分明",
         settings = {
-            fontSize     = 30,
-            critScale    = 1.38,
-            iconScale    = 0.95,
-            lineSpacing  = 36,
+            fontSize     = 36,
+            critScale    = 1.42,
+            iconScale    = 1.08,
+            lineSpacing  = 42,
             scrollSpeed  = 0.98,
-            duration     = 1.32,
-            scrollHeight = 150,
+            duration     = 1.36,
+            scrollHeight = 168,
             maxLines     = 8,
             tracks = {
                 outgoing = { x =    0, y = 140 },
@@ -171,15 +171,15 @@ ns.Presets = {
     },
     large = {
         name = "大字",
-        desc = "字号更大、暴击弹出更醒目，视觉冲击力强",
+        desc = "字号更大、暴击弹出更醒目，远程团战视觉冲击力强",
         settings = {
-            fontSize     = 36,
-            critScale    = 1.46,
-            iconScale    = 0.98,
-            lineSpacing  = 40,
+            fontSize     = 42,
+            critScale    = 1.48,
+            iconScale    = 1.12,
+            lineSpacing  = 48,
             scrollSpeed  = 0.92,
-            duration     = 1.48,
-            scrollHeight = 165,
+            duration     = 1.50,
+            scrollHeight = 185,
             maxLines     = 7,
             tracks = {
                 outgoing = { x =    0, y = 155 },
@@ -221,13 +221,13 @@ ns.Defaults = {
     useOutline       = false,
     fontFace         = STANDARD_TEXT_FONT,
     alpha            = 1.0,
-    fontSize         = 30,
-    critScale        = 1.38,
-    iconScale        = 0.95,
-    lineSpacing      = 36,
+    fontSize         = 36,
+    critScale        = 1.42,
+    iconScale        = 1.08,
+    lineSpacing      = 42,
     scrollSpeed      = 0.98,
-    duration         = 1.32,
-    scrollHeight     = 150,
+    duration         = 1.36,
+    scrollHeight     = 168,
     maxLines         = 8,
 
     -- 提醒功能（v2.5 新增被动 Buff 触发、斩杀阶段、目标击杀、DPS 战报）
@@ -334,6 +334,15 @@ function ns:InitDB()
             ns.db.useOutline = false
             ns.db.showSchoolColors = true
             ns.db.numberFormat = "short"
+        end
+        if prevVersion < 17 then
+            -- 兼顾远程职业（术士/法师/暗牧/猎人），默认字号与图标比例整体放大
+            ns.db.fontSize = 36
+            ns.db.critScale = 1.42
+            ns.db.iconScale = 1.08
+            ns.db.lineSpacing = 42
+            ns.db.duration = 1.36
+            ns.db.scrollHeight = 168
         end
         if ns.db.outlineMode == nil then
             ns.db.outlineMode = ns.db.useOutline and "OUTLINE" or "NONE"

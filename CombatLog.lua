@@ -40,7 +40,7 @@ local lastAoEPassTime = 0       -- 极短 0.20s 同帧多目标放行窗（避�
 local burstHitUnits = {}        -- 记录本波 AoE 已经消费过该技能图标的单位，防止同一只怪重复贴出多个相同图标！
 local lastOutgoingEmit = 0      -- 防止密集同帧涌入过多数字堆成一团
 local AOE_BURST_WINDOW = 0.40   -- 同一波 AoE 伤害在 0.40s 内到达时，每只怪各复用 1 次该技能图标
-local SPELL_MATCH_WINDOW = 1.60 -- 瞬发/有前摇/远程飞行弹道技能匹配窗口（秒）
+local SPELL_MATCH_WINDOW = 1.80 -- 瞬发/有前摇/远程飞行弹道技能匹配窗口（秒，兼容 36 码暗影箭/火球/灵魂之火）
 local SWING_MATCH_WINDOW = 1.40 -- 玩家平砍匹配窗口（秒，兼容熊形态等事件延迟）
 local DOT_ACTIVE_WINDOW  = 24.0 -- 活跃 DoT 图标轮换记录有效期（秒）
 local lastChannelCastTime = 0   -- 最近一次施放引导/高频 AoE DoT 技能的时间
@@ -420,6 +420,41 @@ local function IsNonDamageSpell(spellId)
     return false
 end
 
+-- 纯 DoT 技能（释放瞬间【没有直接伤害】，必须等 ~2-3 秒后才开始第一跳！）
+-- 绝不把它们塞进 lastPlayerSpellId，彻底杜绝“一释放腐蚀/痛苦就立刻误弹队友伤害”的假跳字！
+local PURE_DOT_KEYWORDS = {
+    -- 术士
+    "腐蚀术", "痛苦诅咒", "痛楚", "生命虹吸", "痛苦无常", "厄运诅咒",
+    "Corruption", "Curse of Agony", "Bane of Agony", "Agony", "Siphon Life", "Unstable Affliction", "Curse of Doom", "Bane of Doom",
+    -- 牧师
+    "暗言术：痛", "暗言术:痛", "吸血鬼之触", "噬灵瘟疫",
+    "Shadow Word: Pain", "Vampiric Touch", "Devouring Plague",
+    -- 德鲁伊 / 盗贼 / 战士 / 猎人
+    "虫群", "割裂", "绞喉", "撕裂", "毒蛇钉刺", "黑箭",
+    "Insect Swarm", "Rupture", "Garrote", "Rend", "Serpent Sting", "Black Arrow",
+}
+
+-- 物理系 DoT（战士撕裂、盗贼割裂/绞喉、德鲁伊割裂/割伤/斜掠），允许物理 damageType == 1 触发
+local PHYSICAL_DOT_KEYWORDS = {
+    "撕裂", "重伤", "割裂", "绞喉", "斜掠", "割伤", "痛击",
+    "Rend", "Deep Wounds", "Rupture", "Garrote", "Rake", "Lacerate", "Thrash",
+}
+
+local function MatchKeywords(name, list)
+    if not name or ns:IsSecret(name) or type(name) ~= "string" then return false end
+    for _, kw in ipairs(list) do
+        if name:find(kw, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function IsPureDoTSpell(spellId)
+    if not spellId or ns:IsSecret(spellId) then return false end
+    return MatchKeywords(ns:GetSpellName(spellId), PURE_DOT_KEYWORDS)
+end
+
 -- 记录玩家施放的 DoT / 引导技能
 local function RecordDoTSpell(spellId)
     if not spellId or ns:IsSecret(spellId) then return end
@@ -428,60 +463,85 @@ local function RecordDoTSpell(spellId)
     local now = GetTime()
     local name = ns:GetSpellName(spellId)
     local icon = ns:GetSpellIcon(spellId)
+    local isPureDot = MatchKeywords(name, PURE_DOT_KEYWORDS)
+    local isPhysicalDot = MatchKeywords(name, PHYSICAL_DOT_KEYWORDS)
+    local isChannel = IsChannelSpellName(name)
+    -- 纯 DoT 释放后需等待约 2.2s 才会出现第一跳（避免释放瞬间误弹队友伤害）；
+    -- 引导技能 / 混合型 DoT 允许更快进入跳字窗口
+    local firstTickDelay = isPureDot and 2.2 or (isChannel and 0.45 or 1.8)
+
     lastDmgDotCastTime = now
-    if IsChannelSpellName(name) then
+    if isChannel then
         lastChannelCastTime = now
     end
     activeDots[spellId] = {
-        name       = name,
-        icon       = (icon and not ns:IsSecret(icon)) and icon or nil,
-        appliedAt  = now,
-        expiresAt  = now + DOT_ACTIVE_WINDOW,
-        lastTickAt = now,
+        name          = name,
+        icon          = (icon and not ns:IsSecret(icon)) and icon or nil,
+        appliedAt     = now,
+        expiresAt     = now + DOT_ACTIVE_WINDOW,
+        lastTickAt    = now,
+        isPhysicalDot = isPhysicalDot,
     }
     -- 精确绑定当前敌对目标的 UnitGUID（即使战斗中 C_UnitAuras 完全返回空/Secret，也能精准放行这只怪的 DoT！）
     local targetGuid = SafeGetUnitGUID("target")
     if targetGuid and SafeUnitCheck(UnitCanAttack, "player", "target") ~= false then
         local entry = knownDotTargets[targetGuid]
         if not entry then
-            entry = { expiresAt = now + 20.0, dots = {} }
+            entry = { expiresAt = now + 22.0, dots = {} }
             knownDotTargets[targetGuid] = entry
         end
-        entry.expiresAt = now + 20.0
+        entry.expiresAt = now + 22.0
         entry.dots[spellId] = {
-            icon       = (icon and not ns:IsSecret(icon)) and icon or nil,
-            lastTickAt = now,
+            icon          = (icon and not ns:IsSecret(icon)) and icon or nil,
+            lastTickAt    = now,
+            firstTickAt   = now + firstTickDelay,
+            isPhysicalDot = isPhysicalDot,
         }
     end
 end
 
--- 查询某只怪是否在我们精确记录的 knownDotTargets（按 UnitGUID）中
--- 返回: matched (bool), icon, count
+-- 只读查询某只怪是否在我们精确记录的 knownDotTargets（按 UnitGUID）中且已过首次跳字延迟
+-- 返回: matched (bool), icon, count, hasPhysicalDot (bool), chosenSpellId, guid
 local function CheckKnownDotTarget(unit)
     local guid = SafeGetUnitGUID(unit)
-    if not guid then return false, nil, 0 end
+    if not guid then return false, nil, 0, false, nil, nil end
     local entry = knownDotTargets[guid]
-    if not entry then return false, nil, 0 end
+    if not entry then return false, nil, 0, false, nil, nil end
     local now = GetTime()
     if now > entry.expiresAt then
         knownDotTargets[guid] = nil
-        return false, nil, 0
+        return false, nil, 0, false, nil, nil
     end
     local count = 0
+    local readyCount = 0
+    local hasPhysicalDot = false
     local bestSpellId, bestElapsed, bestIcon = nil, -1, nil
     for sid, dinfo in pairs(entry.dots) do
         count = count + 1
-        local el = now - (dinfo.lastTickAt or 0)
-        if el > bestElapsed then
-            bestElapsed = el
-            bestSpellId = sid
-            bestIcon = dinfo.icon
+        if dinfo.isPhysicalDot then
+            hasPhysicalDot = true
+        end
+        if not dinfo.firstTickAt or now >= dinfo.firstTickAt then
+            readyCount = readyCount + 1
+            local el = now - (dinfo.lastTickAt or 0)
+            if el > bestElapsed then
+                bestElapsed = el
+                bestSpellId = sid
+                bestIcon = dinfo.icon
+            end
         end
     end
-    if bestSpellId and entry.dots[bestSpellId] then
-        entry.dots[bestSpellId].lastTickAt = now
+    -- 只有至少 1 个 DoT 已经过了首次跳字延迟（firstTickAt），才返回 true 允许跳字！
+    return (readyCount > 0), bestIcon, count, hasPhysicalDot, bestSpellId, guid
+end
+
+-- 仅在真正放行输出 DoT 跳字那一刻，才更新该 DoT 的 lastTickAt，避免被节流丢弃时打乱节拍！
+local function MarkKnownDotTicked(guid, spellId, now)
+    if not guid or not spellId then return end
+    local entry = knownDotTargets[guid]
+    if entry and entry.dots and entry.dots[spellId] then
+        entry.dots[spellId].lastTickAt = now
     end
-    return (count > 0), bestIcon, count
 end
 
 -- 检查目标/姓名板单位身上是否存在由“玩家本人”施加的【伤害性 DoT】减益光环
@@ -798,17 +858,33 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local hasOwnSwing = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW)
                 local hasOwnPet   = (ns.db.showPetDamage and lastPetSpellId and (now - lastPetSpellTime) <= SPELL_MATCH_WINDOW)
                 local hasOwnDebuff, debuffDotIcon, ownDebuffCount = InspectUnitOwnDebuff(unitTarget)
-                local hasKnownDot, knownDotIcon, knownDotCount = CheckKnownDotTarget(unitTarget)
-                if not hasOwnDebuff and hasKnownDot then
-                    hasOwnDebuff = true
-                    debuffDotIcon = knownDotIcon
-                    ownDebuffCount = knownDotCount
-                end
+                local hasKnownDot, knownDotIcon, knownDotCount, knownHasPhysDot, knownSpellId, knownGuid = CheckKnownDotTarget(unitTarget)
                 local isChannelWindow  = isChannelingDmg or ((now - lastChannelCastTime) <= 7.0)
                 local isChannelHit     = isChannelingDmg and (isTargetUnit or isTargetPlate)
-                local isSpellDmg = (not ns:IsSecret(damageType) and type(damageType) == "number" and damageType > 1)
-                -- 严格只认该单位身上实打实挂有的【玩家本人伤害性 DoT】/【GUID精确绑定的成功DoT】，或服务器确认正在引导的伤害技能命中目标
-                local hasOwnDot = hasOwnDebuff or isChannelHit
+                local isDmgTypeKnown   = (not ns:IsSecret(damageType) and type(damageType) == "number")
+                local isPhysicalDmg    = isDmgTypeKnown and (damageType == 1)
+                local isSpellDmg       = isDmgTypeKnown and (damageType > 1)
+
+                -- 重要优化：如果怪身上有你的【纯 DoT 记录】但尚未到达首跳时间（firstTickAt），
+                -- 且不是你刚施放的引导/其他直伤技能，就绝不因为刚按下腐蚀术就立刻误弹队友伤害！
+                local hasOwnDot = false
+                if isChannelHit then
+                    -- 引导技能（折磨/吸取生命/精神鞭笞等）：若能读出物理白字伤害则跳过，避免近战抢占引导跳字
+                    hasOwnDot = not isPhysicalDmg
+                elseif hasKnownDot then
+                    -- 精确 GUID 记录已到首跳时间：若只有法术 DoT，则屏蔽队友物理白字平砍冒充你的 DoT！
+                    if knownHasPhysDot or not isPhysicalDmg then
+                        hasOwnDot = true
+                        if not debuffDotIcon then debuffDotIcon = knownDotIcon end
+                        ownDebuffCount = math.max(ownDebuffCount, knownDotCount)
+                    end
+                elseif hasOwnDebuff then
+                    -- 若没有 knownDotTargets 记录（比如某些 Secret GUID 场景），再用实时 Aura 兜底
+                    -- 若玩家是法系且 damageType 明确是物理白字，跳过避免队友平砍冒充法术 DoT
+                    if knownGuid == nil or not isPhysicalDmg then
+                        hasOwnDot = true
+                    end
+                end
                 local hasOwnAction = hasOwnSpell or hasOwnBurst or hasAoEPass or hasOwnSwing or hasOwnPet or hasOwnDot
 
                 if inCombat == false and not hasOwnAction then
@@ -895,12 +971,14 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         return
                     end
                     lastDotEmitPerUnit[unitKey] = now
+                    MarkKnownDotTicked(knownGuid, knownSpellId, now)
 
                     -- 优先使用正在引导的真实技能图标 / 目标身上玩家本人的 Debuff 真实图标 / 活跃 DoT 轮换图标
                     local chIcon = (isChannelHit and channelSpellId) and ns:GetSpellIcon(channelSpellId) or nil
                     icon = chIcon or debuffDotIcon or PickBestActiveDotIcon() or icon
-                    fontScale = 0.88
-                    iconScale = 0.90
+                    -- 适当放大 DoT 字体与图标，兼顾远程职业（术士/暗牧/法师）的远距离清晰度
+                    fontScale = 0.95
+                    iconScale = 1.00
                     isDotTick = true
                 elseif tankingTarget == true and (not ns:IsSecret(damageType) and damageType == 1) then
                     icon = ns:GetAutoAttackIcon()
@@ -1065,9 +1143,15 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                     lastHealSpellId = spellId
                     lastHealSpellTime = GetTime()
                 elseif not IsNonDamageSpell(spellId) then
-                    lastPlayerSpellId = spellId
-                    lastPlayerSpellTime = GetTime()
-                    RecordDoTSpell(spellId)
+                    if IsPureDoTSpell(spellId) then
+                        -- 纯 DoT（腐蚀术/痛苦诅咒/生命虹吸/痛/毒蛇钉刺等）释放瞬间没有直接伤害！
+                        -- 不写入 lastPlayerSpellId，只登记进 RecordDoTSpell 等待首跳时间到达后才开始显示。
+                        RecordDoTSpell(spellId)
+                    else
+                        lastPlayerSpellId = spellId
+                        lastPlayerSpellTime = GetTime()
+                        RecordDoTSpell(spellId)
+                    end
                 end
                 if ns.TrackSpellCooldown then
                     ns:TrackSpellCooldown(spellId)
