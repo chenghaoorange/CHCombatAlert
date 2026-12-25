@@ -448,8 +448,8 @@ local function GetVisualCenterX(align, curX, width)
 end
 
 local function GetExtraLineGap()
-    local ls = (ns.db and ns.db.lineSpacing) or 39
-    local fs = (ns.db and ns.db.fontSize) or 32
+    local ls = (ns.db and ns.db.lineSpacing) or 41
+    local fs = (ns.db and ns.db.fontSize) or 34
     return math.max(4, ls - fs + 1)
 end
 
@@ -630,7 +630,7 @@ end
 
 -- 智能最少占用通道挑选器：按当前字号自适应缩放通道宽度，并基于活跃条目实时 2D 坐标评估拥挤度！
 local function PickLeastCrowdedLane(laneList, activeList, anchorFrame, preferOrder)
-    local laneScale = math.max(0.80, math.min(1.28, ((ns.db and ns.db.fontSize) or 32) / 32))
+    local laneScale = math.max(0.80, math.min(1.32, ((ns.db and ns.db.fontSize) or 34) / 32))
     local crowdSpanX = 76 * laneScale
     local crowdSpanY = 102 * laneScale
     local bestLane = laneList[1] * laneScale
@@ -885,7 +885,7 @@ function ns:AddMessage(opts)
     item.trackKey = trackKey
     item.elapsed = 0
     item.duration = opts.duration or ((ns.db.duration or 1.38) * densityDurMult)
-    local defaultScrollH = ns.db.scrollHeight or 166
+    local defaultScrollH = ns.db.scrollHeight or 172
     if trackKey == "alerts" then
         defaultScrollH = 44
     elseif trackKey == "cc" then
@@ -902,7 +902,7 @@ function ns:AddMessage(opts)
     item.motionMode = motionMode
     item.iconBoost = iconBoost
     item.alphaMult = alphaMult
-    item.baseFontSize = (ns.db.fontSize or 32) * (def.scale or 1.0) * (opts.fontScale or 1.0) * densityScale
+    item.baseFontSize = (ns.db.fontSize or 34) * (def.scale or 1.0) * (opts.fontScale or 1.0) * densityScale
     item.extraOffset = startY
     item.xOffset = startX
     item.isSecret = (opts.isSecret == true) or ns:IsSecret(opts.text)
