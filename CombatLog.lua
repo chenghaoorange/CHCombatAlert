@@ -933,20 +933,21 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local tankingTarget = (isTargetUnit or isTargetPlate) and SafeUnitCheck(UnitIsUnit, "targettarget", "player")
                 local matchedSpell = hasOwnSpell
                 local matchedBurst = hasOwnBurst and (not burstHitUnits[unitKey])
-                local matchedSwing = hasOwnSwing
+                -- 正在引导法术时（如折磨/吸取生命/精神鞭笞）人物不可能平砍，忽略残留 swingAvailable
+                local matchedSwing = hasOwnSwing and (not isChannelingDmg)
                 local matchedPet   = hasOwnPet
 
                 local icon, isPet, fontScale, iconScale, isDotTick = ns:GetAutoAttackIcon(), false, 1.0, 1.0, false
                 if matchedSpell then
                     icon = ns:GetSpellIcon(lastPlayerSpellId) or icon
-                    -- 仅群体 AoE 技能（如挥击/顺劈/奥爆/旋风斩/奉献）才开启多目标图标共享窗口；
-                    -- 单体技能（如重击/割伤/槌击）只匹配 1 次，绝不串到旁边的怪头上！
+                    -- 仅群体 AoE 技能（如挥击/顺劈/奥爆/旋风斩/奉献）才开启多目标图标共享与 hasAoEPass 窗口！
+                    -- 单体技能（如暗影箭/折磨/献祭/重击/割伤）绝不开启 hasAoEPass，防止紧随其后的 DoT 被劫持贴成大白剑！
                     if IsAoESpell(lastPlayerSpellId) then
                         lastSpellBurstId = lastPlayerSpellId
                         lastSpellBurstTime = now
+                        lastAoEPassTime = now
                         burstHitUnits = { [unitKey] = true }
                     end
-                    lastAoEPassTime = now
                     lastPlayerSpellId = nil
                 elseif matchedBurst then
                     -- 同波 AoE 的第 2、3... 只不同怪各贴 1 次该技能图标
@@ -963,21 +964,26 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     isPet = true
                     fontScale = 0.86
                 elseif hasAoEPass and (not burstHitUnits[unitKey]) then
-                    -- 即使未命中白名单，0.20s 同瞬间的副目标伤害也正常放行显示（使用武器图标，不串贴单体技能图标）
-                    icon = ns:GetAutoAttackIcon()
+                    -- 仅在真正的 AoE 窗口内放行副目标，优先使用 AoE 技能图标而不是白剑
+                    icon = (lastSpellBurstId and ns:GetSpellIcon(lastSpellBurstId)) or ns:GetAutoAttackIcon()
                     burstHitUnits[unitKey] = true
                 elseif hasOwnDot then
-                    -- 按“每只怪 × 挂了几个本人 DoT”做智能跳字节流：
-                    -- 解决团本/多人打同一只怪时，队友伤害触发 UNIT_COMBAT 导致 DoT 疯跳的问题！
+                    -- 按“每只怪 × 挂了几个本人 DoT（含引导）”智能跳字节流：
+                    -- 既防止团本几十人集火时疯跳，又保证单人术士挂 4 个 DoT + 引导折磨时不吞跳字！
+                    local totalDots = ownDebuffCount + (isChannelHit and 1 or 0)
                     local minInterval
-                    if isChannelWindow then
-                        minInterval = 0.90
-                    elseif ownDebuffCount >= 3 then
-                        minInterval = 0.95
-                    elseif ownDebuffCount == 2 then
-                        minInterval = 1.35
+                    if isChannelHit and ownDebuffCount >= 1 then
+                        minInterval = 0.45
+                    elseif isChannelHit then
+                        minInterval = 0.80
+                    elseif totalDots >= 4 then
+                        minInterval = 0.60
+                    elseif totalDots == 3 then
+                        minInterval = 0.80
+                    elseif totalDots == 2 then
+                        minInterval = 1.15
                     else
-                        minInterval = 1.95
+                        minInterval = 1.80
                     end
                     local lastDotT = lastDotEmitPerUnit[unitKey] or 0
                     if (now - lastDotT) < minInterval then
@@ -986,14 +992,19 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     lastDotEmitPerUnit[unitKey] = now
                     MarkKnownDotTicked(knownGuid, knownSpellId, now)
 
-                    -- 优先使用正在引导的真实技能图标 / 目标身上玩家本人的 Debuff 真实图标 / 活跃 DoT 轮换图标
+                    -- 智能轮换图标：当引导技能与多个 DoT 同时存在时，不再死压成引导技能图标，
+                    -- 按“最久未显示”轮换展示折磨、腐蚀术、痛苦诅咒、献祭、生命虹吸等各自的真实图标！
                     local chIcon = (isChannelHit and channelSpellId) and ns:GetSpellIcon(channelSpellId) or nil
-                    icon = chIcon or debuffDotIcon or PickBestActiveDotIcon() or icon
+                    if isChannelHit and ownDebuffCount >= 1 then
+                        icon = debuffDotIcon or PickBestActiveDotIcon() or chIcon or icon
+                    else
+                        icon = chIcon or debuffDotIcon or PickBestActiveDotIcon() or icon
+                    end
                     -- 适当放大 DoT 字体与图标，兼顾远程职业（术士/暗牧/法师）的远距离清晰度
                     fontScale = 0.95
                     iconScale = 1.00
                     isDotTick = true
-                elseif tankingTarget == true and (not ns:IsSecret(damageType) and damageType == 1) then
+                elseif tankingTarget == true and (not ns:IsSecret(damageType) and damageType == 1) and (not isChannelingDmg) then
                     icon = ns:GetAutoAttackIcon()
                     fontScale = 0.82
                     iconScale = 0.85
