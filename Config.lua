@@ -4,7 +4,7 @@
 
 local ADDON_NAME, ns = ...
 ns.addonName = ADDON_NAME
-ns.version = "2.8.4"
+ns.version = "2.8.5"
 ns.DB_VERSION = 22
 
 -- 默认颜色表（RGBA：经过明度与对比度精调的现代奇幻高辨识度色板，暗背景通透不闷、亮背景锐利不刺眼）
@@ -221,6 +221,7 @@ ns.Defaults = {
     useOutline       = false,
     fontFace         = STANDARD_TEXT_FONT,
     alpha            = 1.0,
+    globalScale      = 1.00,       -- 整体大小总缩放倍率（0.50x ~ 2.00x，一键等比缩放所有字号/图标/间距）
     fontSize         = 36,
     critScale        = 1.50,
     iconScale        = 0.88,
@@ -410,10 +411,17 @@ function ns:GetTrackDefaultPos(trackKey)
     return 0, 0
 end
 
+function ns:GetEffectiveFontSize()
+    local fs = (ns.db and ns.db.fontSize) or 36
+    local gs = (ns.db and ns.db.globalScale) or 1.00
+    return math.max(10, fs * gs)
+end
+
 function ns:ApplyPreset(presetKey)
     local preset = ns.Presets[presetKey]
     if not preset then return false end
     ns.db.preset = presetKey
+    ns.db.globalScale = 1.00
     for k, v in pairs(preset.settings) do
         if k == "tracks" then
             for trackKey, pos in pairs(v) do

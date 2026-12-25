@@ -448,9 +448,10 @@ local function GetVisualCenterX(align, curX, width)
 end
 
 local function GetExtraLineGap()
+    local gs = (ns.db and ns.db.globalScale) or 1.00
     local ls = (ns.db and ns.db.lineSpacing) or 43
     local fs = (ns.db and ns.db.fontSize) or 36
-    return math.max(4, ls - fs + 1)
+    return math.max(3, (ls - fs + 1) * gs)
 end
 
 local function OnUpdate(_, elapsed)
@@ -628,9 +629,10 @@ local function ApplyItemText(fontString, opts, isSecret)
     end
 end
 
--- 智能最少占用通道挑选器：按当前字号自适应缩放通道宽度，并基于活跃条目实时 2D 坐标评估拥挤度！
+-- 智能最少占用通道挑选器：按当前等效字号（含整体大小缩放 globalScale）自适应伸缩通道宽度！
 local function PickLeastCrowdedLane(laneList, activeList, anchorFrame, preferOrder)
-    local laneScale = math.max(0.80, math.min(1.55, ((ns.db and ns.db.fontSize) or 36) / 32))
+    local effFont = (ns.GetEffectiveFontSize and ns:GetEffectiveFontSize()) or ((ns.db and ns.db.fontSize) or 36)
+    local laneScale = math.max(0.55, math.min(2.15, effFont / 32))
     local crowdSpanX = 76 * laneScale
     local crowdSpanY = 102 * laneScale
     local bestLane = laneList[1] * laneScale
@@ -881,17 +883,21 @@ function ns:AddMessage(opts)
         densityDurMult = densityDurMult * 1.22
     end
 
+    local gs = (ns.db and ns.db.globalScale) or 1.00
+    local effFontSize = (ns.GetEffectiveFontSize and ns:GetEffectiveFontSize()) or ((ns.db and ns.db.fontSize) or 36)
+    local motionScale = 0.35 + 0.65 * gs
+
     local item = AcquireItem(UIParent)
     item.trackKey = trackKey
     item.elapsed = 0
     item.duration = opts.duration or ((ns.db.duration or 1.38) * densityDurMult)
-    local defaultScrollH = ns.db.scrollHeight or 178
+    local defaultScrollH = (ns.db.scrollHeight or 178) * motionScale
     if trackKey == "alerts" then
-        defaultScrollH = 44
+        defaultScrollH = 44 * motionScale
     elseif trackKey == "cc" then
-        defaultScrollH = 36
+        defaultScrollH = 36 * motionScale
     elseif trackKey == "gain" then
-        defaultScrollH = math.min(defaultScrollH, 104)
+        defaultScrollH = math.min(defaultScrollH, 104 * motionScale)
     end
     item.scrollHeight = opts.scrollHeight or defaultScrollH
     item.dirSign = dirSign
@@ -902,7 +908,7 @@ function ns:AddMessage(opts)
     item.motionMode = motionMode
     item.iconBoost = iconBoost
     item.alphaMult = alphaMult
-    item.baseFontSize = (ns.db.fontSize or 36) * (def.scale or 1.0) * (opts.fontScale or 1.0) * densityScale
+    item.baseFontSize = effFontSize * (def.scale or 1.0) * (opts.fontScale or 1.0) * densityScale
     item.extraOffset = startY
     item.xOffset = startX
     item.isSecret = (opts.isSecret == true) or ns:IsSecret(opts.text)
@@ -990,8 +996,9 @@ function ns:AddMessage(opts)
     ResolveAnchorCollisions(list, plateFrame, item.align, startX, startY, estPeakW, estPeakH, dirSign)
 
     item.anchorFrame = plateFrame
-    -- 主目标姓名板上方起始高度提升至 34px，刚好越过血条上方的 Debuff 倒计时图标行，完全不遮挡血条与 Debuff 秒数！
-    item.anchorOffsetY = plateFrame and ((opts.isMainTarget == false) and 24 or 34) or 0
+    -- 主目标姓名板上方起始高度随整体缩放温和联动，越过血条上方的 Debuff 倒计时图标行
+    local plateLiftScale = math.max(0.75, math.min(1.45, 0.50 + 0.50 * gs))
+    item.anchorOffsetY = plateFrame and math.floor(((opts.isMainTarget == false) and 24 or 34) * plateLiftScale + 0.5) or 0
     item.anchorTopFallback = false
 
     -- 顶部边界智能保护：当怪物血条贴近屏幕最顶端（距顶边 < 145px）时，
@@ -1101,34 +1108,36 @@ function ns:AttachLivePreview(stageFrame)
             color = ns.Colors[s.colorKey or "physical"]
         end
 
-        local scaleMult = 0.68 -- 适配 196x114 预览小窗比例，确保大字预设下也不被预览框切边
-        if s.isAuto then scaleMult = scaleMult * 0.76 end
+        local effFont = (ns.GetEffectiveFontSize and ns:GetEffectiveFontSize()) or ((ns.db and ns.db.fontSize) or 36)
+        local scaleMult = 0.50 -- 实时映射全局缩放到 196x112 预览舞台（从 50% 到 200% 均可直观看到大小变化）
+        if s.isAuto then scaleMult = scaleMult * 0.80 end
         if s.off then scaleMult = scaleMult * 0.74 end
 
         local item = AcquireItem(stageFrame)
         item.trackKey = "outgoing"
         item.elapsed = 0
         item.duration = math.min(1.50, (ns.db.duration or 1.38) * (s.isCrit and critStyle == "sticky" and 1.15 or 0.95))
-        item.scrollHeight = 46
+        item.scrollHeight = 44
         item.dirSign = 1
         item.align = "CENTER"
         item.isCrit = s.isCrit
-        item.critScale = math.min(1.48, ns.db.critScale or 1.50)
+        item.critScale = math.min(1.46, ns.db.critScale or 1.50)
         item.critStyle = critStyle
         item.motionMode = motionMode
         item.iconBoost = s.off and 0.88 or (s.isAuto and 0.84 or 1.00)
         item.alphaMult = s.off and (ns.db.offTargetAlpha or 0.78) or 1.0
-        item.baseFontSize = math.max(13, math.min(23, (ns.db.fontSize or 32) * scaleMult))
+        item.previewUnitScale = scaleMult
+        item.baseFontSize = math.max(9, math.min(32, effFont * scaleMult))
         item.isSecret = false
         item.lastFontSize = item.baseFontSize
         item.staticFont = false
         item.flashDone = false
 
         local sx, sy, adir, aamp = ComputeInitialTrajectory("outgoing", { isCrit = s.isCrit, isStream = s.isAuto }, motionMode, previewItems, nil)
-        item.xOffset = sx * 0.36
-        item.extraOffset = -24 + sy * 0.35
+        item.xOffset = sx * 0.30
+        item.extraOffset = -24 + sy * 0.30
         item.arcDir = adir
-        item.arcAmp = aamp * 0.38
+        item.arcAmp = aamp * 0.32
 
         local flags = ns:GetFontFlags()
         local face = ns.db.fontFace or STANDARD_TEXT_FONT
@@ -1197,6 +1206,16 @@ function ns:AttachLivePreview(stageFrame)
                 ReleaseItem(it)
                 table.remove(previewItems, i)
             else
+                local effNow = (ns.GetEffectiveFontSize and ns:GetEffectiveFontSize()) or 36
+                if it.previewUnitScale then
+                    local targetBase = math.max(9, math.min(32, effNow * it.previewUnitScale))
+                    if math.abs(targetBase - it.baseFontSize) >= 0.3 then
+                        local ratio = targetBase / math.max(1, it.baseFontSize)
+                        it.baseFontSize = targetBase
+                        it.textWidthBase = (it.textWidthBase or 24) * ratio
+                        it.lastFontSize = nil
+                    end
+                end
                 local cx, cy = EvalTrajectory(it, p)
                 StepItemVisuals(it, p, 1.0)
                 it:ClearAllPoints()

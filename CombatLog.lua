@@ -1701,8 +1701,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
             ns._loadedBannerShown = true
             local pKey = (ns.db and ns.db.preset) or "balanced"
             local pName = (ns.Presets and ns.Presets[pKey] and ns.Presets[pKey].name) or pKey
-            local fSize = (ns.db and ns.db.fontSize) or 36
-            ns:Print(string.format("已加载 v%s（当前预设：%s · 字号：%dpx），输入 |cFFFFD100/chct|r 打开设置面板。", ns.version, pName, fSize))
+            local effSize = math.floor(((ns.GetEffectiveFontSize and ns:GetEffectiveFontSize()) or 36) + 0.5)
+            local gsPct = math.floor((((ns.db and ns.db.globalScale) or 1.0) * 100) + 0.5)
+            ns:Print(string.format("已加载 v%s（预设：%s · 缩放：%d%% · 等效字号：%dpx），输入 |cFFFFD100/chct|r 可自由拉动整体大小。", ns.version, pName, gsPct, effSize))
         end
     elseif event == "PLAYER_ENTERING_WORLD" then
         if ns.ApplyBlizzardSCT then
@@ -1713,8 +1714,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
             ns._loadedBannerShown = true
             local pKey = (ns.db and ns.db.preset) or "balanced"
             local pName = (ns.Presets and ns.Presets[pKey] and ns.Presets[pKey].name) or pKey
-            local fSize = (ns.db and ns.db.fontSize) or 36
-            ns:Print(string.format("已加载 v%s（当前预设：%s · 字号：%dpx），输入 |cFFFFD100/chct|r 打开设置面板。", ns.version, pName, fSize))
+            local effSize = math.floor(((ns.GetEffectiveFontSize and ns:GetEffectiveFontSize()) or 36) + 0.5)
+            local gsPct = math.floor((((ns.db and ns.db.globalScale) or 1.0) * 100) + 0.5)
+            ns:Print(string.format("已加载 v%s（预设：%s · 缩放：%d%% · 等效字号：%dpx），输入 |cFFFFD100/chct|r 可自由拉动整体大小。", ns.version, pName, gsPct, effSize))
         end
     elseif event == "PLAYER_REGEN_DISABLED" then
         lastCombatStartTime = GetTime()

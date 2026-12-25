@@ -36,6 +36,16 @@ SlashCmdList["CHCT"] = function(msg)
         ns:ApplyPreset(msg)
         if ns.RefreshOptions then ns:RefreshOptions() end
         ns:RunTestDemo()
+    elseif msg:match("^scale%s+([%d%.]+)%%?$") then
+        local num = tonumber(msg:match("^scale%s+([%d%.]+)%%?$"))
+        if num and ns.db then
+            local gs = (num > 3.0) and (num / 100.0) or num
+            gs = math.max(0.50, math.min(2.00, math.floor(gs * 20 + 0.5) / 20))
+            ns.db.globalScale = gs
+            if ns.RefreshOptions then ns:RefreshOptions() end
+            ns:Print(string.format("已将整体大小缩放设为 %d%%（等效字号 %dpx）。", math.floor(gs * 100 + 0.5), math.floor(ns:GetEffectiveFontSize() + 0.5)))
+            ns:RunTestDemo()
+        end
     else
         ns:ToggleOptions()
     end
@@ -212,7 +222,7 @@ function ns:InitOptions()
     if panel then return end
 
     panel = CreateFrame("Frame", "CHCombatAlert_OptionsFrame", UIParent, "BackdropTemplate")
-    panel:SetSize(536, 558)
+    panel:SetSize(536, 592)
     panel:SetPoint("CENTER", UIParent, "CENTER", -180, 10)
     panel:SetFrameStrata("DIALOG")
     panel:SetClampedToScreen(true)
@@ -264,7 +274,7 @@ function ns:InitOptions()
 
     -- 右上角：实时动态预览舞台（Live Preview Stage）
     local previewStage = CreateFrame("Frame", nil, p1, "BackdropTemplate")
-    previewStage:SetSize(196, 114)
+    previewStage:SetSize(196, 110)
     previewStage:SetPoint("TOPRIGHT", p1, "TOPRIGHT", -2, -2)
     if previewStage.SetClipsChildren then
         pcall(previewStage.SetClipsChildren, previewStage, true)
@@ -291,7 +301,7 @@ function ns:InitOptions()
         ns:AttachLivePreview(previewStage)
     end
 
-    -- 左上角：3 种尺寸预设
+    -- 左上角：3 种尺寸预设 + ★ 整体大小缩放总进度条（紧邻右侧实时预览，边拉边看！）
     local ph = p1:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     ph:SetPoint("TOPLEFT", 4, -4)
     ph:SetText("尺寸预设")
@@ -302,32 +312,44 @@ function ns:InitOptions()
         local btn = CreateStyledButton(p1, info.name, 94, 24, function()
             ns:ApplyPreset(key)
             ns:RefreshOptions()
-            ns:Print("已应用预设：【" .. info.name .. "】")
+            ns:Print(string.format("已应用预设：【%s】（字号 %dpx · 整体缩放 100%%）", info.name, ns.db.fontSize or 36))
         end, "预设：" .. info.name, info.desc)
         btn:SetPoint("TOPLEFT", 4 + (idx - 1) * 100, -22)
         panel.presetButtons[key] = btn
     end
 
-    -- 运动轨迹 4 选 1
+    local function FormatGlobalScale(v)
+        local eff = math.floor(((ns.db and ns.db.fontSize) or 36) * (v or 1.0) + 0.5)
+        return string.format("|cFFFFD100%d%%|r (%dpx)", math.floor((v or 1.0) * 100 + 0.5), eff)
+    end
+
+    local gsSlider = CreateSlider(
+        p1,
+        "|cFFFFD100★ 整体大小缩放|r（字号/图标/间距）",
+        "globalScale",
+        0.50, 2.00, 0.05,
+        6, -74, 286,
+        FormatGlobalScale
+    )
+
+    -- 运动轨迹 4 选 1（预览窗正下方，单排 4 列全宽对称展开）
     local mh = p1:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    mh:SetPoint("TOPLEFT", 4, -54)
+    mh:SetPoint("TOPLEFT", 4, -120)
     mh:SetText("运动轨迹")
 
     panel.motionButtons = {}
     for idx, m in ipairs(ns.MotionStyles) do
-        local col = (idx - 1) % 2
-        local row = math.floor((idx - 1) / 2)
-        local btn = CreateStyledButton(p1, m.label, 144, 23, function()
+        local btn = CreateStyledButton(p1, m.label, 118, 23, function()
             ns.db.motionStyle = m.key
             ns:RefreshOptions()
         end, m.label, m.desc)
-        btn:SetPoint("TOPLEFT", 4 + col * 150, -71 - row * 26)
+        btn:SetPoint("TOPLEFT", 4 + (idx - 1) * 126, -137)
         panel.motionButtons[m.key] = btn
     end
 
     -- 暴击特效 3 选 1 + 描边与图标位置
     local ch = p1:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    ch:SetPoint("TOPLEFT", 4, -128)
+    ch:SetPoint("TOPLEFT", 4, -168)
     ch:SetText("暴击特效与图标描边")
 
     panel.critButtons = {}
@@ -336,7 +358,7 @@ function ns:InitOptions()
             ns.db.critStyle = c.key
             ns:RefreshOptions()
         end, c.label, c.desc)
-        btn:SetPoint("TOPLEFT", 4 + (idx - 1) * 91, -145)
+        btn:SetPoint("TOPLEFT", 4 + (idx - 1) * 91, -185)
         panel.critButtons[c.key] = btn
     end
 
@@ -352,32 +374,36 @@ function ns:InitOptions()
             ns.db.useOutline = (o.key ~= "NONE")
             ns:RefreshOptions()
         end)
-        btn:SetPoint("TOPLEFT", 286 + (idx - 1) * 72, -145)
+        btn:SetPoint("TOPLEFT", 286 + (idx - 1) * 72, -185)
         panel.outlineButtons[o.key] = btn
     end
 
     -- 核心开关区（3 列整齐排布）
-    CreateCheck(p1, "启用插件",         "enabled",          4,   -178, function() if ns.ApplyBlizzardSCT then ns:ApplyBlizzardSCT(false) end end)
-    CreateCheck(p1, "替换暴雪浮动文字", "replaceBlizzard",  174, -178, function() if ns.ApplyBlizzardSCT then ns:ApplyBlizzardSCT(false) end end)
-    CreateCheck(p1, "显示法术图标",     "showIcons",        348, -178)
+    CreateCheck(p1, "启用插件",         "enabled",          4,   -216, function() if ns.ApplyBlizzardSCT then ns:ApplyBlizzardSCT(false) end end)
+    CreateCheck(p1, "替换暴雪浮动文字", "replaceBlizzard",  174, -216, function() if ns.ApplyBlizzardSCT then ns:ApplyBlizzardSCT(false) end end)
+    CreateCheck(p1, "显示法术图标",     "showIcons",        348, -216)
 
-    CreateCheck(p1, "法术系别配色",     "showSchoolColors", 4,   -203)
-    CreateCheck(p1, "尽量过滤队友伤害", "filterOthers",     174, -203)
-    CreateCheck(p1, "副目标锚定姓名板", "plateAnchor",      348, -203)
+    CreateCheck(p1, "法术系别配色",     "showSchoolColors", 4,   -241)
+    CreateCheck(p1, "尽量过滤队友伤害", "filterOthers",     174, -241)
+    CreateCheck(p1, "副目标锚定姓名板", "plateAnchor",      348, -241)
 
-    CreateCheck(p1, "未命中/躲闪/招架", "showMisses",       4,   -228)
-    CreateCheck(p1, "暴击附加感叹号(!)", "critMark",        174, -228)
-    CreateCheck(p1, "显示小地图按钮",   "minimap.show",     348, -228, function() if ns.UpdateMinimapButton then ns:UpdateMinimapButton() end end)
+    CreateCheck(p1, "未命中/躲闪/招架", "showMisses",       4,   -266)
+    CreateCheck(p1, "暴击附加感叹号(!)", "critMark",        174, -266)
+    CreateCheck(p1, "显示小地图按钮",   "minimap.show",     348, -266, function() if ns.UpdateMinimapButton then ns:UpdateMinimapButton() end end)
 
-    -- 6 个精细滑块
-    CreateSlider(p1, "基础字号",   "fontSize",    16,  56,  1,    8,   -274, 224, function(v) return v .. " px" end)
-    CreateSlider(p1, "暴击放大",   "critScale",   1.1, 1.9, 0.05, 268, -274, 224, function(v) return string.format("%.2fx", v) end)
+    -- 6 个精细分项滑块
+    CreateSlider(p1, "基础字号",   "fontSize",    16,  56,  1,    8,   -312, 224, function(v) return v .. " px" end, function()
+        if gsSlider and gsSlider.valText then
+            gsSlider.valText:SetText(FormatGlobalScale((ns.db and ns.db.globalScale) or 1.0))
+        end
+    end)
+    CreateSlider(p1, "暴击放大",   "critScale",   1.1, 1.9, 0.05, 268, -312, 224, function(v) return string.format("%.2fx", v) end)
 
-    CreateSlider(p1, "图标比例",   "iconScale",   0.6, 1.3, 0.05, 8,   -320, 224, function(v) return string.format("%.2fx", v) end)
-    CreateSlider(p1, "行间防重叠", "lineSpacing", 20,  64,  1,    268, -320, 224, function(v) return v .. " px" end)
+    CreateSlider(p1, "图标比例",   "iconScale",   0.6, 1.3, 0.05, 8,   -358, 224, function(v) return string.format("%.2fx", v) end)
+    CreateSlider(p1, "行间防重叠", "lineSpacing", 20,  64,  1,    268, -358, 224, function(v) return v .. " px" end)
 
-    CreateSlider(p1, "滚动速度",   "scrollSpeed", 0.5, 2.0, 0.05, 8,   -366, 224, function(v) return string.format("%.2fx", v) end)
-    CreateSlider(p1, "停留时长",   "duration",    0.8, 3.0, 0.05, 268, -366, 224, function(v) return string.format("%.2f 秒", v) end)
+    CreateSlider(p1, "滚动速度",   "scrollSpeed", 0.5, 2.0, 0.05, 8,   -404, 224, function(v) return string.format("%.2fx", v) end)
+    CreateSlider(p1, "停留时长",   "duration",    0.8, 3.0, 0.05, 268, -404, 224, function(v) return string.format("%.2f 秒", v) end)
 
     -- ==================== 第 2 页：提醒功能 ====================
     local p2 = tabPages[2]
