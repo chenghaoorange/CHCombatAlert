@@ -1481,32 +1481,32 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     matchTag = "AOE_BURST"
                 else
                     -- 3. 每技能独立跳字槽位调度器（DoT + 读条引导技能如折磨）：
-                    -- 五级黄金视觉层次：引导(0.88x)与 DoT(0.84x)比主动直伤(1.00x)精致一圈，并自动走四翼流式通道留空中心视野！
+                    -- 五级黄金视觉层次：引导(0.94x)与 DoT(0.90x)饱满清晰不显小，同时略小于主动直伤(1.00x)并走四翼通道！
                     local dotSlot = hasReadyDotSlot and ConsumeReadyDotSlot(unitTarget, isSameTarget, damageType, isDmgTypeKnown, isPhysicalDmg, isCrit, now) or nil
                     if dotSlot then
                         icon = dotSlot.icon or icon
                         isStream = true
                         if dotSlot.isChannel then
-                            fontScale = 0.88
-                            iconScale = 0.92
+                            fontScale = 0.94
+                            iconScale = 0.94
                             alphaMult = isCrit and 1.00 or 0.96
                             isDotTick = false
                             matchTag = "CH_SLOT:" .. tostring(dotSlot.name)
                         else
-                            fontScale = 0.84
-                            iconScale = 0.90
-                            alphaMult = isCrit and 1.00 or 0.94
+                            fontScale = 0.90
+                            iconScale = 0.92
+                            alphaMult = isCrit and 1.00 or 0.95
                             isDotTick = true
                             matchTag = "DOT_SLOT:" .. tostring(dotSlot.name)
                         end
                     elseif hasOwnSwing then
-                        -- 4. 玩家本人物理平砍（低调克制 0.75x，绝不喧宾夺主）
+                        -- 4. 玩家本人物理平砍（0.80x，比技能精致一圈但清晰饱满）
                         icon = ns:GetAutoAttackIcon()
                         swingAvailable = false
                         isStream = true
-                        fontScale = 0.75
-                        iconScale = 0.82
-                        alphaMult = isCrit and 1.00 or 0.90
+                        fontScale = 0.80
+                        iconScale = 0.84
+                        alphaMult = isCrit and 1.00 or 0.92
                         matchTag = "SWING"
                     elseif hasOwnPet then
                         -- 5. 宠物技能伤害
@@ -1514,9 +1514,9 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         lastPetSpellId = nil
                         isPet = true
                         isStream = true
-                        fontScale = 0.78
-                        iconScale = 0.85
-                        alphaMult = 0.90
+                        fontScale = 0.82
+                        iconScale = 0.86
+                        alphaMult = 0.92
                         matchTag = "PET"
                     elseif hasAoEPass and (not burstHitUnits[unitKey]) then
                         -- 6. AoE 同帧副目标兜底
@@ -1527,9 +1527,9 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         -- 7. 近战/熊T 贴脸抗怪时的物理普攻兜底
                         icon = ns:GetAutoAttackIcon()
                         isStream = true
-                        fontScale = 0.75
-                        iconScale = 0.82
-                        alphaMult = isCrit and 1.00 or 0.90
+                        fontScale = 0.80
+                        iconScale = 0.84
+                        alphaMult = isCrit and 1.00 or 0.92
                         matchTag = "TANK_MELEE"
                     elseif ns.db.filterOthers then
                         -- 严格过滤模式下：所有槽位均在各自冷却期内或无任何本人技能记录 -> 精准拦截队友/路人伤害！
@@ -1697,12 +1697,25 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
             ns:ApplyBlizzardSCT(true)
         end
         ScanPlayerHoTs()
-        ns:Print("已加载 v" .. ns.version .. "，输入 |cFFFFD100/chct|r 打开实时预览设置面板。")
+        if not ns._loadedBannerShown then
+            ns._loadedBannerShown = true
+            local pKey = (ns.db and ns.db.preset) or "balanced"
+            local pName = (ns.Presets and ns.Presets[pKey] and ns.Presets[pKey].name) or pKey
+            local fSize = (ns.db and ns.db.fontSize) or 36
+            ns:Print(string.format("已加载 v%s（当前预设：%s · 字号：%dpx），输入 |cFFFFD100/chct|r 打开设置面板。", ns.version, pName, fSize))
+        end
     elseif event == "PLAYER_ENTERING_WORLD" then
         if ns.ApplyBlizzardSCT then
             ns:ApplyBlizzardSCT(true)
         end
         ScanPlayerHoTs()
+        if not ns._loadedBannerShown then
+            ns._loadedBannerShown = true
+            local pKey = (ns.db and ns.db.preset) or "balanced"
+            local pName = (ns.Presets and ns.Presets[pKey] and ns.Presets[pKey].name) or pKey
+            local fSize = (ns.db and ns.db.fontSize) or 36
+            ns:Print(string.format("已加载 v%s（当前预设：%s · 字号：%dpx），输入 |cFFFFD100/chct|r 打开设置面板。", ns.version, pName, fSize))
+        end
     elseif event == "PLAYER_REGEN_DISABLED" then
         lastCombatStartTime = GetTime()
     elseif event == "PLAYER_TARGET_CHANGED" then

@@ -4,8 +4,8 @@
 
 local ADDON_NAME, ns = ...
 ns.addonName = ADDON_NAME
-ns.version = "2.8.3"
-ns.DB_VERSION = 21
+ns.version = "2.8.4"
+ns.DB_VERSION = 22
 
 -- 默认颜色表（RGBA：经过明度与对比度精调的现代奇幻高辨识度色板，暗背景通透不闷、亮背景锐利不刺眼）
 ns.Colors = {
@@ -129,13 +129,13 @@ ns.Presets = {
         name = "紧凑",
         desc = "精致清爽、呼吸感强，适合高密度多线 DoT 与 40 人团战",
         settings = {
-            fontSize     = 29,
+            fontSize     = 30,
             critScale    = 1.45,
             iconScale    = 0.85,
-            lineSpacing  = 35,
+            lineSpacing  = 36,
             scrollSpeed  = 1.00,
             duration     = 1.28,
-            scrollHeight = 152,
+            scrollHeight = 156,
             maxLines     = 9,
             tracks = {
                 outgoing = { x =    0, y = 140 },
@@ -151,13 +151,13 @@ ns.Presets = {
         name = "均衡",
         desc = "饱满醒目、五级主次分明，远程与近战皆宜的黄金默认尺寸",
         settings = {
-            fontSize     = 34,
+            fontSize     = 36,
             critScale    = 1.50,
             iconScale    = 0.88,
-            lineSpacing  = 41,
+            lineSpacing  = 43,
             scrollSpeed  = 0.96,
             duration     = 1.38,
-            scrollHeight = 172,
+            scrollHeight = 178,
             maxLines     = 8,
             tracks = {
                 outgoing = { x =    0, y = 155 },
@@ -173,13 +173,13 @@ ns.Presets = {
         name = "大字",
         desc = "巨幕级视觉张力，适合 2K/4K 高分辨率大屏远距视角",
         settings = {
-            fontSize     = 39,
+            fontSize     = 42,
             critScale    = 1.55,
             iconScale    = 0.90,
-            lineSpacing  = 47,
+            lineSpacing  = 50,
             scrollSpeed  = 0.94,
             duration     = 1.46,
-            scrollHeight = 192,
+            scrollHeight = 198,
             maxLines     = 8,
             tracks = {
                 outgoing = { x =    0, y = 165 },
@@ -221,13 +221,13 @@ ns.Defaults = {
     useOutline       = false,
     fontFace         = STANDARD_TEXT_FONT,
     alpha            = 1.0,
-    fontSize         = 34,
+    fontSize         = 36,
     critScale        = 1.50,
     iconScale        = 0.88,
-    lineSpacing      = 41,
+    lineSpacing      = 43,
     scrollSpeed      = 0.96,
     duration         = 1.38,
-    scrollHeight     = 172,
+    scrollHeight     = 178,
     maxLines         = 8,
 
     -- 提醒功能（v2.5 新增被动 Buff 触发、斩杀阶段、目标击杀、DPS 战报）
@@ -335,34 +335,35 @@ function ns:InitDB()
             ns.db.showSchoolColors = true
             ns.db.numberFormat = "short"
         end
-        if prevVersion < 21 then
-            -- v2.8.3：整体字号再扩大 2 号（紧凑 29 / 均衡默认 34 / 大字 39），并同步行距与滚动高度
-            if (ns.db.preset or "balanced") == "balanced" then
-                ns.db.fontSize     = 34
-                ns.db.critScale    = 1.50
-                ns.db.iconScale    = 0.88
-                ns.db.lineSpacing  = 41
-                ns.db.scrollSpeed  = 0.96
-                ns.db.duration     = 1.38
-                ns.db.scrollHeight = 172
-                ns.db.maxLines     = 8
-            elseif ns.db.preset == "compact" then
-                ns.db.fontSize     = 29
+        if prevVersion < 22 then
+            -- v2.8.4：字号梯度提升至饱满黄金档（紧凑 30 / 均衡默认 36 / 大字 42），肉眼清晰有感
+            if ns.db.preset == "compact" then
+                ns.db.fontSize     = 30
                 ns.db.critScale    = 1.45
                 ns.db.iconScale    = 0.85
-                ns.db.lineSpacing  = 35
+                ns.db.lineSpacing  = 36
                 ns.db.scrollSpeed  = 1.00
                 ns.db.duration     = 1.28
-                ns.db.scrollHeight = 152
+                ns.db.scrollHeight = 156
                 ns.db.maxLines     = 9
             elseif ns.db.preset == "large" then
-                ns.db.fontSize     = 39
+                ns.db.fontSize     = 42
                 ns.db.critScale    = 1.55
                 ns.db.iconScale    = 0.90
-                ns.db.lineSpacing  = 47
+                ns.db.lineSpacing  = 50
                 ns.db.scrollSpeed  = 0.94
                 ns.db.duration     = 1.46
-                ns.db.scrollHeight = 192
+                ns.db.scrollHeight = 198
+                ns.db.maxLines     = 8
+            else
+                ns.db.preset       = "balanced"
+                ns.db.fontSize     = 36
+                ns.db.critScale    = 1.50
+                ns.db.iconScale    = 0.88
+                ns.db.lineSpacing  = 43
+                ns.db.scrollSpeed  = 0.96
+                ns.db.duration     = 1.38
+                ns.db.scrollHeight = 178
                 ns.db.maxLines     = 8
             end
             if ns.db.tracks then

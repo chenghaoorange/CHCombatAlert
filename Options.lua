@@ -370,11 +370,11 @@ function ns:InitOptions()
     CreateCheck(p1, "显示小地图按钮",   "minimap.show",     348, -228, function() if ns.UpdateMinimapButton then ns:UpdateMinimapButton() end end)
 
     -- 6 个精细滑块
-    CreateSlider(p1, "基础字号",   "fontSize",    16,  44,  1,    8,   -274, 224, function(v) return v .. " px" end)
+    CreateSlider(p1, "基础字号",   "fontSize",    16,  56,  1,    8,   -274, 224, function(v) return v .. " px" end)
     CreateSlider(p1, "暴击放大",   "critScale",   1.1, 1.9, 0.05, 268, -274, 224, function(v) return string.format("%.2fx", v) end)
 
     CreateSlider(p1, "图标比例",   "iconScale",   0.6, 1.3, 0.05, 8,   -320, 224, function(v) return string.format("%.2fx", v) end)
-    CreateSlider(p1, "行间防重叠", "lineSpacing", 20,  52,  1,    268, -320, 224, function(v) return v .. " px" end)
+    CreateSlider(p1, "行间防重叠", "lineSpacing", 20,  64,  1,    268, -320, 224, function(v) return v .. " px" end)
 
     CreateSlider(p1, "滚动速度",   "scrollSpeed", 0.5, 2.0, 0.05, 8,   -366, 224, function(v) return string.format("%.2fx", v) end)
     CreateSlider(p1, "停留时长",   "duration",    0.8, 3.0, 0.05, 268, -366, 224, function(v) return string.format("%.2f 秒", v) end)
