@@ -5,7 +5,7 @@
 ## Notes: CH Combat Text (CHCT) - Lightweight Scrolling Combat Text & Combat Alerts for WoW Forever (16001). Spell icons, 4 motion styles, 3 crit effects, live preview, proc/CC/execute alerts, and Combat Feed with DPS. Type /chct.
 ## Notes-zhCN: CH 战斗文字 (CHCT)：全中文滚动战斗文字与实战提醒插件。支持法术图标、4种动感轨迹、3种暴击特效、主次目标分层、实时预览设置面板、被动触发/斩杀/受控提醒及带DPS的战斗信息流。输入 /chct 打开。
 ## Author: CH
-## Version: 2.7.4
+## Version: 2.7.5
 ## X-Curse-Project-ID: 1898028
 ## SavedVariables: CHCombatAlert_DB
 ## SavedVariablesPerCharacter: CHCombatAlert_CharDB

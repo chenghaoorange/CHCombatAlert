@@ -1,5 +1,15 @@
 # 更新日志 (Changelog)
 
+## v2.7.5 (2026-12-25)
+
+### 紧急根治修复：移除未初始化字体的 `glowText` 导致 `ReleaseItem` 抛错卡死滚动的 Bug
+- **真正根因**：`AcquireItem` 创建的辅助 `glowText` 在非暴击条目上未调用过 `SetFont`；当第一条非暴击文字播放完毕进入 `ReleaseItem` 调用 `glowText:SetText("")` 时，魔兽引擎每帧抛出 `FontString:SetText(): Font not set` 错误，中断了 `table.remove` 导致所有文字卡在原地叠加！
+- **修复**：
+  - 彻底回归最稳健的**单 `FontString` 架构**（彻底删除 `glowText` 辅助控件，并对 `item.text` 预初始化默认字体）；
+  - 暴击效果采用 `1.60x` 大字号 + 高光笔芯微提亮 + 高饱和同属性色柔光 `Shadow`（零背景框、零重影、零报错）；
+  - `ReleaseItem` 回收路径同样包裹 `pcall`，确保 `table.remove` 100% 必执行。
+- 同步 `Config.lua` 内 `ns.version` 为 `2.7.5`。
+
 ## v2.7.4 (2026-12-25)
 
 ### 紧急修复：`v2.7.3` 暴击发光锚定 Secret Region 导致报错与伤害重叠

@@ -223,14 +223,8 @@ local function AcquireItem(parentFrame)
     icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     item.icon = icon
 
-    -- 纯字形柔光层（无任何矩形背景贴图，100% 顺着数字笔画 360° 散发同色辉光）
-    local glowText = item:CreateFontString(nil, "ARTWORK")
-    glowText:SetJustifyH("CENTER")
-    glowText:SetJustifyV("MIDDLE")
-    glowText:Hide()
-    item.glowText = glowText
-
     local text = item:CreateFontString(nil, "OVERLAY")
+    text:SetFont(STANDARD_TEXT_FONT, 24, "")
     text:SetJustifyH("CENTER")
     text:SetJustifyV("MIDDLE")
     item.text = text
@@ -245,12 +239,7 @@ local function ReleaseItem(item)
     item:SetBackdropColor(0, 0, 0, 0)
     item:SetBackdropBorderColor(0, 0, 0, 0)
     item.icon:SetTexture(nil)
-    if item.glowText then
-        item.glowText:SetText("")
-        item.glowText:Hide()
-    end
     item.text:SetText("")
-    item.hasGlyphGlow = false
     item.isSecret = false
     item.hasBox = false
     item.fontFlags = nil
@@ -333,9 +322,6 @@ local function LayoutItem(item, curFontSize)
     item.icon:ClearAllPoints()
     item.iconBorder:ClearAllPoints()
     item.text:ClearAllPoints()
-    if item.glowText then
-        item.glowText:ClearAllPoints()
-    end
 
     local anchor = "CENTER"
     local totalWidth = (hasIcon and (iconSize + ICON_GAP) or 0) + textWidth
@@ -355,9 +341,6 @@ local function LayoutItem(item, curFontSize)
         startX = -totalWidth / 2
     end
 
-    -- 重要：WoW Forever (16001) 中含有 Secret Value 的 FontString (item.text) 是受保护 Region，
-    -- 严禁任何其他控件 SetPoint(..., item.text, ...) 以它为锚点，否则会在 OnUpdate 抛错卡死动画！
-    -- 因此 glowText 与 iconBorder 全部直接锚定到安全的 item 或 iconBorder 上！
     if hasIcon then
         local outer = iconSize
         local inner = math.max(8, iconSize - 2)
@@ -366,24 +349,15 @@ local function LayoutItem(item, curFontSize)
 
         if iconSide == "RIGHT" then
             item.text:SetPoint("LEFT", item, anchor, startX, 0)
-            if item.glowText and item.hasGlyphGlow then
-                item.glowText:SetPoint("LEFT", item, anchor, startX - 1.5, -1.5)
-            end
             item.iconBorder:SetPoint("LEFT", item, anchor, startX + textWidth + ICON_GAP, 0)
             item.icon:SetPoint("CENTER", item.iconBorder, "CENTER", 0, 0)
         else
             item.iconBorder:SetPoint("LEFT", item, anchor, startX, 0)
             item.icon:SetPoint("CENTER", item.iconBorder, "CENTER", 0, 0)
             item.text:SetPoint("LEFT", item.iconBorder, "RIGHT", ICON_GAP, 0)
-            if item.glowText and item.hasGlyphGlow then
-                item.glowText:SetPoint("LEFT", item.iconBorder, "RIGHT", ICON_GAP - 1.5, -1.5)
-            end
         end
     else
         item.text:SetPoint(anchor, item, anchor, 0, 0)
-        if item.glowText and item.hasGlyphGlow then
-            item.glowText:SetPoint(anchor, item, anchor, -1.5, -1.5)
-        end
     end
 end
 
@@ -420,11 +394,7 @@ local function StepItemVisuals(item, progress, baseAlpha)
         local curFontSize = math.max(11, fontSize)
         if not item.lastFontSize or math.abs(curFontSize - item.lastFontSize) >= 0.4 then
             local flags = item.fontFlags or ns:GetFontFlags()
-            local face = ns.db.fontFace or STANDARD_TEXT_FONT
-            item.text:SetFont(face, curFontSize, flags)
-            if item.glowText and item.hasGlyphGlow then
-                item.glowText:SetFont(face, curFontSize, "")
-            end
+            item.text:SetFont(ns.db.fontFace or STANDARD_TEXT_FONT, curFontSize, flags)
             item.lastFontSize = curFontSize
             LayoutItem(item, curFontSize)
         end
@@ -456,7 +426,7 @@ local function OnUpdate(_, elapsed)
             local progress = item.elapsed / item.duration
 
             if progress >= 1.0 then
-                ReleaseItem(item)
+                pcall(ReleaseItem, item)
                 table.remove(list, i)
             else
                 local okStep = pcall(function()
@@ -497,7 +467,7 @@ local function OnUpdate(_, elapsed)
                     i = i + 1
                 else
                     -- 单条目异常安全隔离回收，绝不卡死后续滚动动画导致数字原地重叠！
-                    ReleaseItem(item)
+                    pcall(ReleaseItem, item)
                     table.remove(list, i)
                 end
             end
@@ -724,38 +694,25 @@ function ns:AddMessage(opts)
     item.text:SetFont(face, item.baseFontSize, flags)
     local estChars = ApplyItemText(item.text, opts, item.isSecret)
 
-    local useGlyphGlow = (item.isCrit and not opts.box and trackKey ~= "incoming")
-    item.hasGlyphGlow = useGlyphGlow
-
     if trackKey == "incoming" then
         item.text:SetTextColor(r, g, b, a)
         item.text:SetShadowOffset(2.0, -2.0)
         item.text:SetShadowColor(0.35, 0.00, 0.00, 0.96)
-        if item.glowText then item.glowText:Hide() end
-    elseif useGlyphGlow then
-        -- 暴击：零背景框，笔芯微微提亮通透度（保留原属性色相），配合底层无描边同文四象限辉光散发纯粹字形外发光！
+    elseif item.isCrit and not opts.box then
+        -- 暴击：零额外控件、零背景框！单 FontString 笔芯微提亮高光 + 同属性色发光柔影
         local coreR = r + (1.0 - r) * 0.14
         local coreG = g + (1.0 - g) * 0.14
         local coreB = b + (1.0 - b) * 0.14
-        local glowR = math.min(1.0, r * 1.12 + 0.06)
-        local glowG = math.min(1.0, g * 1.12 + 0.06)
-        local glowB = math.min(1.0, b * 1.12 + 0.06)
+        local glowR = math.min(1.0, r * 1.15 + 0.08)
+        local glowG = math.min(1.0, g * 1.15 + 0.08)
+        local glowB = math.min(1.0, b * 1.15 + 0.08)
         item.text:SetTextColor(coreR, coreG, coreB, a)
-        item.text:SetShadowOffset(1.6, -1.6)
-        item.text:SetShadowColor(glowR, glowG, glowB, 0.55)
-        if item.glowText then
-            item.glowText:SetFont(face, item.baseFontSize, "")
-            ApplyItemText(item.glowText, opts, item.isSecret)
-            item.glowText:SetTextColor(glowR, glowG, glowB, 0.45)
-            item.glowText:SetShadowOffset(3.0, 3.0)
-            item.glowText:SetShadowColor(glowR, glowG, glowB, 0.45)
-            item.glowText:Show()
-        end
+        item.text:SetShadowOffset(2.0, -2.0)
+        item.text:SetShadowColor(glowR, glowG, glowB, 0.82)
     else
         item.text:SetTextColor(r, g, b, a)
         item.text:SetShadowOffset(1.5, -1.5)
         item.text:SetShadowColor(0, 0, 0, 0.92)
-        if item.glowText then item.glowText:Hide() end
     end
 
     -- 计算文字宽度（Secret Value 安全估算，非 Secret 精确读取）
@@ -949,30 +906,20 @@ function ns:AttachLivePreview(stageFrame)
         local formatted = ns:FormatNumber(s.num)
         local pOpts = { text = formatted, isCrit = s.isCrit }
         ApplyItemText(item.text, pOpts, false)
-        item.hasGlyphGlow = s.isCrit and true or false
         if item.isCrit then
             local coreR = r + (1.0 - r) * 0.14
             local coreG = g + (1.0 - g) * 0.14
             local coreB = b + (1.0 - b) * 0.14
-            local glowR = math.min(1.0, r * 1.12 + 0.06)
-            local glowG = math.min(1.0, g * 1.12 + 0.06)
-            local glowB = math.min(1.0, b * 1.12 + 0.06)
+            local glowR = math.min(1.0, r * 1.15 + 0.08)
+            local glowG = math.min(1.0, g * 1.15 + 0.08)
+            local glowB = math.min(1.0, b * 1.15 + 0.08)
             item.text:SetTextColor(coreR, coreG, coreB, a)
-            item.text:SetShadowOffset(1.4, -1.4)
-            item.text:SetShadowColor(glowR, glowG, glowB, 0.55)
-            if item.glowText then
-                item.glowText:SetFont(face, item.baseFontSize, "")
-                ApplyItemText(item.glowText, pOpts, false)
-                item.glowText:SetTextColor(glowR, glowG, glowB, 0.45)
-                item.glowText:SetShadowOffset(2.6, 2.6)
-                item.glowText:SetShadowColor(glowR, glowG, glowB, 0.45)
-                item.glowText:Show()
-            end
+            item.text:SetShadowOffset(1.8, -1.8)
+            item.text:SetShadowColor(glowR, glowG, glowB, 0.82)
         else
             item.text:SetTextColor(r, g, b, a)
             item.text:SetShadowOffset(1, -1)
             item.text:SetShadowColor(0, 0, 0, 0.90)
-            if item.glowText then item.glowText:Hide() end
         end
 
         local w = item.text:GetStringWidth()
