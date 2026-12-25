@@ -1,5 +1,13 @@
 # 更新日志 (Changelog)
 
+## v2.6.9 (2026-12-25)
+
+### 彻底封堵路人毒药 / 异系伤害泄漏！
+- **根因（通过 `/chct debug` 实锤定位）**：WoW Forever (`16001`) 的 `C_UnitAuras` 在部分环境下会泄漏其他玩家的 Debuff（截图里 `debuff=true, known=false, dt=8, icon=132204` 将路人盗贼的致命毒药 `199` 误放了出来）。
+- **彻底不再依赖不可靠的 `C_UnitAuras`**：DoT 判定与图标严格只信任服务器 `UNIT_SPELLCAST_SUCCEEDED` / `CHANNEL_START` 确认的本人记录（`knownDotTargets` / `activeTargetDots` / `isChannelHit`）。
+- **新增 `knownSchools` 本人 DoT 法术系别过滤**：只放行与本人已施加 DoT 相同属性系别的跳字（例如术士只上了暗影 DoT `dt=32`，路人盗贼毒药 `dt=8`、法师冰箭 `dt=16`、战士平砍 `dt=1` 全部拦截）。
+- 同步 `Config.lua` 内 `ns.version` 为 `2.6.9`。
+
 ## v2.6.8 (2026-12-25)
 
 ### 视觉升级：暴击保留属性伤害原色 + 属性同色发光光晕

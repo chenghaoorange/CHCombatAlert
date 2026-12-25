@@ -544,6 +544,7 @@ local function RecordDoTSpell(spellId)
     local isPureDot = MatchKeywords(name, PURE_DOT_KEYWORDS)
     local isPhysicalDot = MatchKeywords(name, PHYSICAL_DOT_KEYWORDS)
     local isChannel = IsChannelSpellName(name)
+    local dotSchool = GuessSpellSchool(spellId)
     -- 纯 DoT 释放后需等待约 2.2s 才会出现第一跳（避免释放瞬间误弹队友伤害）；
     -- 引导技能 / 混合型 DoT 允许更快进入跳字窗口
     local firstTickDelay = isPureDot and 2.2 or (isChannel and 0.45 or 1.8)
@@ -559,8 +560,9 @@ local function RecordDoTSpell(spellId)
         expiresAt     = now + DOT_ACTIVE_WINDOW,
         lastTickAt    = now,
         isPhysicalDot = isPhysicalDot,
+        school        = dotSchool,
     }
-    -- 三轨精确绑定当前敌对目标（即使战斗中 UnitGUID 是 secret/nil 且 C_UnitAuras 屏蔽，也能 100% 追踪！）
+    -- 双轨精确绑定当前敌对目标（100% 来自玩家本人服务器确认成功的施法，绝不泄漏路人毒药/DoT！）
     if SafeUnitCheck(UnitCanAttack, "player", "target") ~= false then
         local dotInfo = {
             icon          = (icon and not ns:IsSecret(icon)) and icon or nil,
@@ -568,6 +570,7 @@ local function RecordDoTSpell(spellId)
             firstTickAt   = now + firstTickDelay,
             expiresAt     = now + DOT_ACTIVE_WINDOW,
             isPhysicalDot = isPhysicalDot,
+            school        = dotSchool,
         }
         -- 1. 绑定当前目标（切目标时自动清空，绝不串到新目标！）
         activeTargetDots[spellId] = dotInfo
@@ -587,6 +590,7 @@ local function RecordDoTSpell(spellId)
                 firstTickAt   = now + firstTickDelay,
                 expiresAt     = now + DOT_ACTIVE_WINDOW,
                 isPhysicalDot = isPhysicalDot,
+                school        = dotSchool,
             }
         end
     end
@@ -596,6 +600,8 @@ end
 local function QueryDotMap(dotsMap, now)
     local count, readyCount = 0, 0
     local hasPhysicalDot = false
+    local schools = {}
+    local hasAnySchool = false
     local bestSpellId, bestElapsed, bestIcon = nil, -1, nil
     for sid, dinfo in pairs(dotsMap) do
         if dinfo.expiresAt and now > dinfo.expiresAt then
@@ -604,6 +610,10 @@ local function QueryDotMap(dotsMap, now)
             count = count + 1
             if dinfo.isPhysicalDot then
                 hasPhysicalDot = true
+            end
+            if dinfo.school then
+                schools[dinfo.school] = true
+                hasAnySchool = true
             end
             if not dinfo.firstTickAt or now >= dinfo.firstTickAt then
                 readyCount = readyCount + 1
@@ -616,11 +626,11 @@ local function QueryDotMap(dotsMap, now)
             end
         end
     end
-    return (readyCount > 0), bestIcon, count, hasPhysicalDot, bestSpellId
+    return (readyCount > 0), bestIcon, count, hasPhysicalDot, bestSpellId, (hasAnySchool and schools or nil)
 end
 
 -- 只读查询某只怪是否在我们精确记录的 DoT 中且已过首次跳字延迟
--- 返回: matched (bool), icon, count, hasPhysicalDot (bool), chosenSpellId, guid, useTargetMap (bool)
+-- 返回: matched (bool), icon, count, hasPhysicalDot (bool), chosenSpellId, guid, useTargetMap (bool), schools
 local function CheckKnownDotTarget(unit, isSameAsTarget)
     local now = GetTime()
     local guid = SafeGetUnitGUID(unit)
@@ -630,9 +640,9 @@ local function CheckKnownDotTarget(unit, isSameAsTarget)
             if now > entry.expiresAt then
                 knownDotTargets[guid] = nil
             else
-                local ok, ic, cnt, hPhys, sid = QueryDotMap(entry.dots, now)
+                local ok, ic, cnt, hPhys, sid, sch = QueryDotMap(entry.dots, now)
                 if ok or cnt > 0 then
-                    return ok, ic, cnt, hPhys, sid, guid, false
+                    return ok, ic, cnt, hPhys, sid, guid, false, sch
                 end
             end
         end
@@ -640,12 +650,12 @@ local function CheckKnownDotTarget(unit, isSameAsTarget)
     -- 回退：即使 UnitGUID 在 16001 战斗中返回 Secret / nil，只要是当前目标（或指向它的 nameplate），
     -- 直接检查绑定在当前目标上的 activeTargetDots！
     if isSameAsTarget then
-        local ok, ic, cnt, hPhys, sid = QueryDotMap(activeTargetDots, now)
+        local ok, ic, cnt, hPhys, sid, sch = QueryDotMap(activeTargetDots, now)
         if ok or cnt > 0 then
-            return ok, ic, cnt, hPhys, sid, guid, true
+            return ok, ic, cnt, hPhys, sid, guid, true, sch
         end
     end
-    return false, nil, 0, false, nil, guid, false
+    return false, nil, 0, false, nil, guid, false, nil
 end
 
 -- 仅在真正放行输出 DoT 跳字那一刻，才更新该 DoT 的 lastTickAt，避免被节流丢弃时打乱节拍！
@@ -979,32 +989,30 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local hasOwnSwing = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW)
                 local hasOwnPet   = (ns.db.showPetDamage and lastPetSpellId and (now - lastPetSpellTime) <= SPELL_MATCH_WINDOW)
                 local isSameTarget = (isTargetUnit or isTargetPlate)
-                local hasOwnDebuff, debuffDotIcon, ownDebuffCount = InspectUnitOwnDebuff(unitTarget)
-                local hasKnownDot, knownDotIcon, knownDotCount, knownHasPhysDot, knownSpellId, knownGuid, useTargetMap = CheckKnownDotTarget(unitTarget, isSameTarget)
+                local hasKnownDot, knownDotIcon, knownDotCount, knownHasPhysDot, knownSpellId, knownGuid, useTargetMap, knownSchools = CheckKnownDotTarget(unitTarget, isSameTarget)
+                local hasOwnDebuff, debuffDotIcon, ownDebuffCount = false, nil, 0
                 local isChannelWindow  = isChannelingDmg or ((now - lastChannelCastTime) <= 7.0)
                 local isChannelHit     = isChannelingDmg and (isTargetUnit or isTargetPlate)
                 local isDmgTypeKnown   = (not ns:IsSecret(damageType) and type(damageType) == "number")
                 local isPhysicalDmg    = isDmgTypeKnown and (damageType == 1)
                 local isSpellDmg       = isDmgTypeKnown and (damageType > 1)
 
-                -- 重要优化：如果怪身上有你的【纯 DoT 记录】但尚未到达首跳时间（firstTickAt），
-                -- 且不是你刚施放的引导/其他直伤技能，就绝不因为刚按下腐蚀术就立刻误弹队友伤害！
+                -- 彻底不再信任 16001 的 C_UnitAuras 过滤（实锤会泄漏路人盗贼毒药 icon=132204, dt=8）！
+                -- 只信任 100% 来自玩家本人 UNIT_SPELLCAST_SUCCEEDED / CHANNEL_START 的 knownDotTargets + activeTargetDots + isChannelHit！
                 local hasOwnDot = false
                 if isChannelHit then
-                    -- 引导技能（折磨/吸取生命/精神鞭笞等）：若能读出物理白字伤害则跳过，避免近战抢占引导跳字
-                    hasOwnDot = not isPhysicalDmg
-                elseif hasKnownDot then
-                    -- 精确 GUID 记录已到首跳时间：若只有法术 DoT，则屏蔽队友物理白字平砍冒充你的 DoT！
-                    if knownHasPhysDot or not isPhysicalDmg then
+                    local chSchool = channelSpellId and GuessSpellSchool(channelSpellId) or nil
+                    if (not isPhysicalDmg) and (not chSchool or not isDmgTypeKnown or damageType == chSchool or (knownSchools and knownSchools[damageType])) then
                         hasOwnDot = true
-                        if not debuffDotIcon then debuffDotIcon = knownDotIcon end
-                        ownDebuffCount = math.max(ownDebuffCount, knownDotCount)
                     end
-                elseif hasOwnDebuff then
-                    -- 若没有 knownDotTargets 记录（比如某些 Secret GUID 场景），再用实时 Aura 兜底
-                    -- 若玩家是法系且 damageType 明确是物理白字，跳过避免队友平砍冒充法术 DoT
-                    if knownGuid == nil or not isPhysicalDmg then
+                elseif hasKnownDot then
+                    -- 按本人已施加 DoT 的法术系别集合（knownSchools）精确过滤：
+                    -- 例如术士只上了暗影 DoT（dt=32），路人盗贼毒药（dt=8）、法师冰箭（dt=16）、战士平砍（dt=1）全部拦截！
+                    local schoolAllowed = (not knownSchools) or (not isDmgTypeKnown) or (knownSchools[damageType] == true) or (knownHasPhysDot and isPhysicalDmg)
+                    if schoolAllowed and (knownHasPhysDot or not isPhysicalDmg) then
                         hasOwnDot = true
+                        debuffDotIcon = knownDotIcon
+                        ownDebuffCount = knownDotCount
                     end
                 end
                 local hasOwnAction = hasOwnSpell or hasOwnBurst or hasAoEPass or hasOwnSwing or hasOwnPet or hasOwnDot
