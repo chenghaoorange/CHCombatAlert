@@ -1,5 +1,14 @@
 # 更新日志 (Changelog)
 
+## v2.7.4 (2026-12-25)
+
+### 紧急修复：`v2.7.3` 暴击发光锚定 Secret Region 导致报错与伤害重叠
+- **根因**：WoW Forever (`16001`) 中装有 Secret Value 的 `FontString` (`item.text`) 属于受保护 Region，不能作为其他控件 `SetPoint` 的相对锚点；`v2.7.3` 将 `glowText` 锚定到了 `item.text` 上，导致暴击缩放时 `OnUpdate` 抛错中断、后续伤害停在原地重叠。
+- **修复**：
+  - `glowText` 与右侧模式下的 `iconBorder` 全部改为直接锚定到非 Secret 的父容器 `item` 或 `iconBorder` 上，彻底消除 Secret Anchor 违规。
+  - `OnUpdate` 新增单条目异常安全隔离保护（`pcall` + 自动回收），确保任何极端情况都不会卡死动画循环。
+- 同步 `Config.lua` 内 `ns.version` 为 `2.7.4`。
+
 ## v2.7.3 (2026-12-25)
 
 ### 暴击纯字形自发光升级（彻底移除半透明背景框 + 放大暴击字号）

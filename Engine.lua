@@ -333,6 +333,9 @@ local function LayoutItem(item, curFontSize)
     item.icon:ClearAllPoints()
     item.iconBorder:ClearAllPoints()
     item.text:ClearAllPoints()
+    if item.glowText then
+        item.glowText:ClearAllPoints()
+    end
 
     local anchor = "CENTER"
     local totalWidth = (hasIcon and (iconSize + ICON_GAP) or 0) + textWidth
@@ -352,6 +355,9 @@ local function LayoutItem(item, curFontSize)
         startX = -totalWidth / 2
     end
 
+    -- 重要：WoW Forever (16001) 中含有 Secret Value 的 FontString (item.text) 是受保护 Region，
+    -- 严禁任何其他控件 SetPoint(..., item.text, ...) 以它为锚点，否则会在 OnUpdate 抛错卡死动画！
+    -- 因此 glowText 与 iconBorder 全部直接锚定到安全的 item 或 iconBorder 上！
     if hasIcon then
         local outer = iconSize
         local inner = math.max(8, iconSize - 2)
@@ -360,19 +366,24 @@ local function LayoutItem(item, curFontSize)
 
         if iconSide == "RIGHT" then
             item.text:SetPoint("LEFT", item, anchor, startX, 0)
-            item.iconBorder:SetPoint("LEFT", item.text, "RIGHT", ICON_GAP, 0)
+            if item.glowText and item.hasGlyphGlow then
+                item.glowText:SetPoint("LEFT", item, anchor, startX - 1.5, -1.5)
+            end
+            item.iconBorder:SetPoint("LEFT", item, anchor, startX + textWidth + ICON_GAP, 0)
             item.icon:SetPoint("CENTER", item.iconBorder, "CENTER", 0, 0)
         else
             item.iconBorder:SetPoint("LEFT", item, anchor, startX, 0)
             item.icon:SetPoint("CENTER", item.iconBorder, "CENTER", 0, 0)
             item.text:SetPoint("LEFT", item.iconBorder, "RIGHT", ICON_GAP, 0)
+            if item.glowText and item.hasGlyphGlow then
+                item.glowText:SetPoint("LEFT", item.iconBorder, "RIGHT", ICON_GAP - 1.5, -1.5)
+            end
         end
     else
         item.text:SetPoint(anchor, item, anchor, 0, 0)
-    end
-    if item.glowText and item.hasGlyphGlow then
-        item.glowText:ClearAllPoints()
-        item.glowText:SetPoint("CENTER", item.text, "CENTER", -1.5, -1.5)
+        if item.glowText and item.hasGlyphGlow then
+            item.glowText:SetPoint(anchor, item, anchor, -1.5, -1.5)
+        end
     end
 end
 
@@ -448,39 +459,47 @@ local function OnUpdate(_, elapsed)
                 ReleaseItem(item)
                 table.remove(list, i)
             else
-                local curX, curY = EvalTrajectory(item, progress)
-                StepItemVisuals(item, progress, baseAlpha)
+                local okStep = pcall(function()
+                    local curX, curY = EvalTrajectory(item, progress)
+                    StepItemVisuals(item, progress, baseAlpha)
 
-                local targetHolder = item.anchorFrame or holder
-                if item.anchorTopFallback then
-                    -- 顶部血条回落模式：锚定到屏幕顶端靠下位置，保证始终在视角内清晰可见
-                    item:ClearAllPoints()
-                    item:SetPoint("TOP", UIParent, "TOP", curX, curY + (item.anchorOffsetY or -92))
-                elseif targetHolder then
-                    local anchorPoint = item.anchorFrame and "TOP" or "CENTER"
-                    if item.anchorFrame and item.anchorFrame.IsShown and not item.anchorFrame:IsShown() then
-                        targetHolder = holder
-                        anchorPoint = "CENTER"
-                    end
-                    local drawY = curY + (item.anchorOffsetY or 0)
-                    -- 兜底顶边钳制：确保任何视角下数字都不会飞出屏幕最顶端
-                    if UIParent.GetTop and targetHolder.GetTop then
-                        local okU, uiTop = pcall(UIParent.GetTop, UIParent)
-                        local okT, tRef = pcall(function()
-                            return (anchorPoint == "TOP") and targetHolder:GetTop() or select(2, targetHolder:GetCenter())
-                        end)
-                        if okU and okT and uiTop and tRef and not ns:IsSecret(uiTop) and not ns:IsSecret(tRef) then
-                            local maxDrawY = (uiTop - tRef) - 38
-                            if drawY > maxDrawY then
-                                drawY = maxDrawY
+                    local targetHolder = item.anchorFrame or holder
+                    if item.anchorTopFallback then
+                        -- 顶部血条回落模式：锚定到屏幕顶端靠下位置，保证始终在视角内清晰可见
+                        item:ClearAllPoints()
+                        item:SetPoint("TOP", UIParent, "TOP", curX, curY + (item.anchorOffsetY or -92))
+                    elseif targetHolder then
+                        local anchorPoint = item.anchorFrame and "TOP" or "CENTER"
+                        if item.anchorFrame and item.anchorFrame.IsShown and not item.anchorFrame:IsShown() then
+                            targetHolder = holder
+                            anchorPoint = "CENTER"
+                        end
+                        local drawY = curY + (item.anchorOffsetY or 0)
+                        -- 兜底顶边钳制：确保任何视角下数字都不会飞出屏幕最顶端
+                        if UIParent.GetTop and targetHolder.GetTop then
+                            local okU, uiTop = pcall(UIParent.GetTop, UIParent)
+                            local okT, tRef = pcall(function()
+                                return (anchorPoint == "TOP") and targetHolder:GetTop() or select(2, targetHolder:GetCenter())
+                            end)
+                            if okU and okT and uiTop and tRef and not ns:IsSecret(uiTop) and not ns:IsSecret(tRef) then
+                                local maxDrawY = (uiTop - tRef) - 38
+                                if drawY > maxDrawY then
+                                    drawY = maxDrawY
+                                end
                             end
                         end
+                        item:ClearAllPoints()
+                        item:SetPoint(item.align, targetHolder, anchorPoint, curX, drawY)
                     end
-                    item:ClearAllPoints()
-                    item:SetPoint(item.align, targetHolder, anchorPoint, curX, drawY)
-                end
+                end)
 
-                i = i + 1
+                if okStep then
+                    i = i + 1
+                else
+                    -- 单条目异常安全隔离回收，绝不卡死后续滚动动画导致数字原地重叠！
+                    ReleaseItem(item)
+                    table.remove(list, i)
+                end
             end
         end
     end
