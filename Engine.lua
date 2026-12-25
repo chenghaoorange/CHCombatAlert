@@ -854,10 +854,11 @@ local previewTimer = 0
 local previewStep = 0
 
 local PREVIEW_SAMPLES = {
-    { num = 2412, colorKey = "crit",     icon = "Interface\\Icons\\Spell_Fire_FireBall02",   isCrit = true  },
-    { num = 1184, colorKey = "physical", icon = "Interface\\Icons\\INV_Sword_04",            isCrit = false },
+    { num = 2412, school   = 4,          icon = "Interface\\Icons\\Spell_Fire_FireBall02",   isCrit = true  },
+    { num = 1184, colorKey = "physical", icon = "Interface\\Icons\\INV_Sword_04",            isCrit = false, isAuto = true },
+    { num = 1680, colorKey = "physical", icon = "Interface\\Icons\\INV_Sword_04",            isCrit = true,  isAuto = true },
     { num = 685,  school   = 16,         icon = "Interface\\Icons\\Spell_Frost_FrostBolt02", isCrit = false },
-    { num = 1950, school   = 4,          icon = "Interface\\Icons\\Spell_Fire_FlameShock",   isCrit = true  },
+    { num = 1950, school   = 32,         icon = "Interface\\Icons\\Spell_Shadow_ShadowBolt", isCrit = true  },
     { num = 504,  colorKey = "pet",      icon = "Interface\\Icons\\Ability_Druid_Swipe",     isCrit = false, off = true },
 }
 
@@ -879,10 +880,12 @@ function ns:AttachLivePreview(stageFrame)
         local motionMode = ns.db.motionStyle or "fountain"
         local critStyle = ns.db.critStyle or "sticky"
         local color
-        if s.isCrit then
-            color = ns.Colors.crit
-        elseif s.school and ns.db.showSchoolColors and ns.Colors.schools[s.school] then
+        if s.school and s.school > 1 and ns.db.showSchoolColors and ns.Colors.schools[s.school] then
+            -- 带属性攻击暴击保持原属性色不变
             color = ns.Colors.schools[s.school]
+        elseif s.isCrit then
+            -- 普通攻击/物理暴击（或关闭系别配色时）显示金黄色
+            color = ns.Colors.crit
         elseif s.school then
             color = ns.Colors.spell
         else
@@ -890,6 +893,7 @@ function ns:AttachLivePreview(stageFrame)
         end
 
         local scaleMult = 0.72 -- 适配预览小窗比例
+        if s.isAuto then scaleMult = scaleMult * 0.82 end
         if s.off then scaleMult = scaleMult * 0.72 end
 
         local item = AcquireItem(stageFrame)
@@ -921,8 +925,18 @@ function ns:AttachLivePreview(stageFrame)
         local formatted = ns:FormatNumber(s.num)
         ApplyItemText(item.text, { text = formatted, isCrit = s.isCrit }, false)
         item.text:SetTextColor(r, g, b, a)
-        item.text:SetShadowOffset(1, -1)
-        item.text:SetShadowColor(0, 0, 0, 0.90)
+        if item.isCrit then
+            item.text:SetShadowOffset(1.4, -1.4)
+            item.text:SetShadowColor(math.min(1, r * 1.15), math.min(1, g * 1.15), math.min(1, b * 1.15), 0.72)
+            if item.textGlow then
+                item.textGlow:SetVertexColor(r, g, b, 0.40)
+                item.textGlow:Show()
+            end
+        else
+            item.text:SetShadowOffset(1, -1)
+            item.text:SetShadowColor(0, 0, 0, 0.90)
+            if item.textGlow then item.textGlow:Hide() end
+        end
 
         local w = item.text:GetStringWidth()
         item.textWidthBase = (w and w > 0) and w or (item.baseFontSize * 2.0)
@@ -932,14 +946,20 @@ function ns:AttachLivePreview(stageFrame)
             item.icon:SetTexture(s.icon)
             item.icon:Show()
             if item.isCrit then
-                item.iconBorder:SetColorTexture(1.00, 0.80, 0.18, 0.96)
+                item.iconBorder:SetColorTexture(r, g, b, 1.00)
+                if item.iconGlow then
+                    item.iconGlow:SetVertexColor(r, g, b, 0.85)
+                    item.iconGlow:Show()
+                end
             else
                 item.iconBorder:SetColorTexture(0.05, 0.05, 0.08, 0.92)
+                if item.iconGlow then item.iconGlow:Hide() end
             end
             item.iconBorder:Show()
         else
             item.icon:Hide()
             item.iconBorder:Hide()
+            if item.iconGlow then item.iconGlow:Hide() end
         end
 
         LayoutItem(item, item.baseFontSize)
@@ -1000,10 +1020,11 @@ function ns:RunTestDemo()
     local healIcon   = "Interface\\Icons\\Spell_Nature_Rejuvenation"
     local shadowIcon = "Interface\\Icons\\Spell_Shadow_ShadowBolt"
 
+    local fireCritColor = (ns.db.showSchoolColors and ns.Colors.schools[4]) or ns.Colors.crit
     ns:AddMessage({
         track        = "outgoing",
         text         = ns:FormatNumber(2412),
-        color        = ns.Colors.crit,
+        color        = fireCritColor,
         icon         = fireIcon,
         isCrit       = true,
         isMainTarget = true,
@@ -1012,9 +1033,10 @@ function ns:RunTestDemo()
     C_Timer.After(0.22, function()
         ns:AddMessage({
             track        = "outgoing",
-            text         = ns:FormatNumber(1184),
-            color        = ns.Colors.physical,
+            text         = ns:FormatNumber(1680),
+            color        = ns.Colors.crit,
             icon         = swordIcon,
+            isCrit       = true,
             fontScale    = 0.82,
             iconScale    = 0.85,
             isMainTarget = true,

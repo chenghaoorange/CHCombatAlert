@@ -304,14 +304,15 @@ local function ResolveOutgoingIcon(isPet)
     return ns:GetAutoAttackIcon()
 end
 
--- 根据伤害系别选择颜色
--- 开启法术系别配色时，暴击不再强制替换成金黄色，而是保留原属性颜色 + 发光光晕特效！
+-- 根据伤害系别选择颜色：
+-- 1. 普通攻击 / 物理无属性伤害（damageType == 1）暴击时：显示醒目的金黄色（ns.Colors.crit）+ 金色光晕
+-- 2. 其他带属性的攻击（damageType > 1：暗影/火焰/冰霜/自然/奥术/神圣）开启法术系别配色时：暴击保持原属性颜色不变 + 同属性色发光光晕！
 local function GetDamageColor(damageType, isCrit, isPet)
     if isPet then
-        return ns.Colors.pet
+        return isCrit and ns.Colors.crit or ns.Colors.pet
     end
     if not ns:IsSecret(damageType) and type(damageType) == "number" then
-        if ns.db.showSchoolColors and ns.Colors.schools[damageType] then
+        if damageType > 1 and ns.db.showSchoolColors and ns.Colors.schools[damageType] then
             return ns.Colors.schools[damageType]
         end
         if isCrit then
