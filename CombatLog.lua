@@ -479,6 +479,40 @@ local function MatchKeywords(name, list)
     return false
 end
 
+-- 有飞行弹道的远程直伤技能（出手后 0.28s 内到达的伤害基本都是怪身上原有的 DoT 跳字，绝不能抢走弹道技能图标！）
+local TRAVEL_SPELL_KEYWORDS = {
+    "暗影箭", "火球术", "寒冰箭", "灵魂之火", "燃烧", "闪电箭", "闪电链", "熔岩爆裂",
+    "瞄准射击", "奥术射击", "震荡射击", "多重射击", "死亡缠绕",
+    "Shadow Bolt", "Fireball", "Frostbolt", "Soul Fire", "Lightning Bolt", "Chain Lightning",
+    "Lava Burst", "Aimed Shot", "Arcane Shot", "Concussive Shot", "Multi-Shot", "Death Coil",
+}
+
+-- 简易法术系别推测（用于防止异系 DoT 抢走直伤技能图标，如暗影 DoT 抢走献祭的火焰图标）
+local function GuessSpellSchool(spellId)
+    if not spellId or ns:IsSecret(spellId) then return nil end
+    local name = ns:GetSpellName(spellId)
+    if not name or ns:IsSecret(name) or type(name) ~= "string" then return nil end
+    if name:find("火", 1, true) or name:find("炎", 1, true) or name:find("献祭", 1, true) or name:find("燃烧", 1, true) or name:find("熔岩", 1, true) or name:find("Fire", 1, true) or name:find("Immolate", 1, true) then
+        return 4 -- 火焰
+    elseif name:find("暗影", 1, true) or name:find("腐蚀", 1, true) or name:find("痛苦", 1, true) or name:find("虹吸", 1, true) or name:find("折磨", 1, true) or name:find("吸取", 1, true) or name:find("暗言术", 1, true) or name:find("吸血鬼", 1, true) or name:find("Shadow", 1, true) then
+        return 32 -- 暗影
+    elseif name:find("冰", 1, true) or name:find("寒", 1, true) or name:find("霜", 1, true) or name:find("Frost", 1, true) then
+        return 16 -- 冰霜
+    elseif name:find("自然", 1, true) or name:find("闪电", 1, true) or name:find("虫群", 1, true) or name:find("飓风", 1, true) or name:find("Poison", 1, true) or name:find("Nature", 1, true) then
+        return 8 -- 自然
+    elseif name:find("奥术", 1, true) or name:find("魔爆", 1, true) or name:find("月火", 1, true) or name:find("星", 1, true) or name:find("Arcane", 1, true) then
+        return 64 -- 奥术
+    elseif name:find("神圣", 1, true) or name:find("圣光", 1, true) or name:find("惩击", 1, true) or name:find("奉献", 1, true) or name:find("Holy", 1, true) then
+        return 2 -- 神圣
+    end
+    return nil
+end
+
+local function IsTravelSpell(spellId)
+    if not spellId or ns:IsSecret(spellId) then return false end
+    return MatchKeywords(ns:GetSpellName(spellId), TRAVEL_SPELL_KEYWORDS)
+end
+
 local function IsPureDoTSpell(spellId)
     if not spellId or ns:IsSecret(spellId) then return false end
     return MatchKeywords(ns:GetSpellName(spellId), PURE_DOT_KEYWORDS)
@@ -1014,7 +1048,13 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 -- 用统一 unitKey（target 与指向它的 nameplateN 视为同一只怪）防止重复贴图标
                 local unitKey = (isTargetUnit or isTargetPlate) and "TARGET" or unitTarget
                 local tankingTarget = (isTargetUnit or isTargetPlate) and SafeUnitCheck(UnitIsUnit, "targettarget", "player")
-                local matchedSpell = hasOwnSpell
+                -- 防 DoT 抢消费弹道技能（如暗影箭还在飞时跳出 100 多 DoT 被误贴成暗影箭）+ 法术系别一致性校验
+                local spellElapsed = hasOwnSpell and (now - lastPlayerSpellTime) or 999
+                local isTravelPending = hasOwnSpell and IsTravelSpell(lastPlayerSpellId) and (spellElapsed < 0.28)
+                local expectedSchool = hasOwnSpell and GuessSpellSchool(lastPlayerSpellId) or nil
+                local schoolMismatch = (expectedSchool ~= nil and isDmgTypeKnown and damageType ~= expectedSchool)
+                -- 若弹道技能刚出手 < 0.28s 且怪身上有 DoT，或当前伤害系别与待匹配技能不符，则让位给 DoT 分支！
+                local matchedSpell = hasOwnSpell and (not schoolMismatch) and (not (isTravelPending and hasOwnDot))
                 local matchedBurst = hasOwnBurst and (not burstHitUnits[unitKey])
                 -- 正在引导法术时（如折磨/吸取生命/精神鞭笞）人物不可能平砍，忽略残留 swingAvailable
                 local matchedSwing = hasOwnSwing and (not isChannelingDmg)
