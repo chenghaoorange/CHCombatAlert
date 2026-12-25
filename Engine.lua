@@ -215,6 +215,18 @@ local function AcquireItem(parentFrame)
     item:SetBackdropColor(0, 0, 0, 0)
     item:SetBackdropBorderColor(0, 0, 0, 0)
 
+    local textGlow = item:CreateTexture(nil, "BACKGROUND")
+    textGlow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+    textGlow:SetBlendMode("ADD")
+    textGlow:Hide()
+    item.textGlow = textGlow
+
+    local iconGlow = item:CreateTexture(nil, "BACKGROUND")
+    iconGlow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+    iconGlow:SetBlendMode("ADD")
+    iconGlow:Hide()
+    item.iconGlow = iconGlow
+
     local iconBorder = item:CreateTexture(nil, "BORDER")
     iconBorder:SetColorTexture(0.05, 0.05, 0.08, 0.92)
     item.iconBorder = iconBorder
@@ -238,6 +250,8 @@ local function ReleaseItem(item)
     item:SetBackdropColor(0, 0, 0, 0)
     item:SetBackdropBorderColor(0, 0, 0, 0)
     item.icon:SetTexture(nil)
+    if item.iconGlow then item.iconGlow:Hide() end
+    if item.textGlow then item.textGlow:Hide() end
     item.text:SetText("")
     item.isSecret = false
     item.hasBox = false
@@ -355,8 +369,18 @@ local function LayoutItem(item, curFontSize)
             item.icon:SetPoint("CENTER", item.iconBorder, "CENTER", 0, 0)
             item.text:SetPoint("LEFT", item.iconBorder, "RIGHT", ICON_GAP, 0)
         end
+        if item.iconGlow and item.isCrit then
+            item.iconGlow:ClearAllPoints()
+            item.iconGlow:SetPoint("CENTER", item.iconBorder, "CENTER", 0, 0)
+            item.iconGlow:SetSize(outer * 1.9, outer * 1.9)
+        end
     else
         item.text:SetPoint(anchor, item, anchor, 0, 0)
+    end
+    if item.textGlow and item.isCrit then
+        item.textGlow:ClearAllPoints()
+        item.textGlow:SetPoint("CENTER", item.text, "CENTER", 0, 0)
+        item.textGlow:SetSize(math.max(48, textWidth * 1.65), math.max(36, curFontSize * 2.1))
     end
 end
 
@@ -687,9 +711,22 @@ function ns:AddMessage(opts)
     if trackKey == "incoming" then
         item.text:SetShadowOffset(2.0, -2.0)
         item.text:SetShadowColor(0.35, 0.00, 0.00, 0.96)
+    elseif item.isCrit then
+        -- 暴击保持原属性色，用同色偏亮阴影产生柔和外发光质感
+        item.text:SetShadowOffset(1.6, -1.6)
+        item.text:SetShadowColor(math.min(1, r * 1.15), math.min(1, g * 1.15), math.min(1, b * 1.15), 0.72)
     else
         item.text:SetShadowOffset(1.5, -1.5)
         item.text:SetShadowColor(0, 0, 0, 0.92)
+    end
+
+    if item.textGlow then
+        if item.isCrit and not opts.box then
+            item.textGlow:SetVertexColor(r, g, b, 0.42)
+            item.textGlow:Show()
+        else
+            item.textGlow:Hide()
+        end
     end
 
     -- 计算文字宽度（Secret Value 安全估算，非 Secret 精确读取）
@@ -709,16 +746,22 @@ function ns:AddMessage(opts)
     if hasIcon then
         item.icon:SetTexture(opts.icon)
         item.icon:Show()
-        -- 暴击图标赋予亮金边框高亮，普通技能深黑边框
+        -- 暴击图标赋予属性同色亮边框 + ADD 柔和光晕，普通技能深黑边框
         if item.isCrit then
-            item.iconBorder:SetColorTexture(1.00, 0.80, 0.18, 0.96)
+            item.iconBorder:SetColorTexture(r, g, b, 1.00)
+            if item.iconGlow then
+                item.iconGlow:SetVertexColor(r, g, b, 0.85)
+                item.iconGlow:Show()
+            end
         else
             item.iconBorder:SetColorTexture(0.05, 0.05, 0.08, 0.92)
+            if item.iconGlow then item.iconGlow:Hide() end
         end
         item.iconBorder:Show()
     else
         item.icon:Hide()
         item.iconBorder:Hide()
+        if item.iconGlow then item.iconGlow:Hide() end
     end
 
     item.hasBox = opts.box and true or false

@@ -308,10 +308,8 @@ local function ResolveOutgoingIcon(isPet)
 end
 
 -- 根据伤害系别选择颜色
+-- 开启法术系别配色时，暴击不再强制替换成金黄色，而是保留原属性颜色 + 发光光晕特效！
 local function GetDamageColor(damageType, isCrit, isPet)
-    if isCrit then
-        return ns.Colors.crit
-    end
     if isPet then
         return ns.Colors.pet
     end
@@ -319,9 +317,15 @@ local function GetDamageColor(damageType, isCrit, isPet)
         if ns.db.showSchoolColors and ns.Colors.schools[damageType] then
             return ns.Colors.schools[damageType]
         end
+        if isCrit then
+            return ns.Colors.crit
+        end
         if damageType > 1 then
             return ns.Colors.spell
         end
+    end
+    if isCrit then
+        return ns.Colors.crit
     end
     return ns.Colors.physical
 end
