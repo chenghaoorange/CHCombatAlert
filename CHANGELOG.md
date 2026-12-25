@@ -1,5 +1,14 @@
 # 更新日志 (Changelog)
 
+## v2.6.4 (2026-12-25)
+
+### 关键修复：兼容 WoW Forever (16001) `UnitGUID` / `Aura` 受限，彻底恢复术士 DoT 跳字
+- **根因（通过 `/chct debug` 实锤定位）**：战斗中 `nameplate` 单位的 `UNIT_COMBAT` 暗影伤害（`dt=32`）正常到达，但 `UnitGUID` 与 `C_UnitAuras` 在受限环境下返回空/Secret，导致 `debuff=false` 与 `known=false` 全部被丢弃。
+- **新增 `activeTargetDots`（绑定当前目标的实时 DoT 映射）**：
+  - 服务器确认成功施放伤害性 DoT 时，同步登记至 `activeTargetDots`（切换目标立即清空，绝不串怪）；
+  - 当 `UnitGUID` 不可读时，只要 `unit` 是当前目标或指向它的 `nameplateN`，即可 100% 精准识别并按真实周期（纯 DoT `2.2s` 首跳延迟）与各 DoT 图标轮换显示！
+- 同步 `Config.lua` 内 `ns.version` 为 `2.6.4`。
+
 ## v2.6.3 (2026-12-25)
 
 ### 诊断与兼容性增强

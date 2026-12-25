@@ -57,13 +57,23 @@ local isChannelingDmg     = false -- 是否正在引导伤害技能（服务器 
 local channelSpellId      = nil
 local activeDots         = {}   -- 玩家最近施放的 DoT / 引导技能：[key] = { name, icon, appliedAt, expiresAt, lastTickAt }
 local lastDotEmitPerUnit = {}   -- 每个单位最近一次放行 DoT 跳字的时间，防止多人集火时 DoT 疯跳
-local knownDotTargets    = {}   -- 按 UnitGUID 精确记录【确实成功吃过本人伤害性 DoT】的怪物：{ expiresAt, dots = { [spellId] = { icon, lastTickAt } } }
+local knownDotTargets    = {}   -- 按 UnitGUID / unitName 精确记录【确实成功吃过本人伤害性 DoT】的怪物
+local activeTargetDots   = {}   -- 绑定当前目标（target / 对应 nameplate）的实时 DoT（兼容 UnitGUID 在 16001 中为 secret/nil！）
 
 local function SafeGetUnitGUID(unit)
     if not unit or not UnitGUID then return nil end
     local ok, g = pcall(UnitGUID, unit)
     if ok and g and not ns:IsSecret(g) and type(g) == "string" and g ~= "" then
         return g
+    end
+    return nil
+end
+
+local function SafeGetUnitName(unit)
+    if not unit or not UnitName then return nil end
+    local ok, n = pcall(UnitName, unit)
+    if ok and n and not ns:IsSecret(n) and type(n) == "string" and n ~= "" then
+        return n
     end
     return nil
 end
@@ -501,62 +511,101 @@ local function RecordDoTSpell(spellId)
         lastTickAt    = now,
         isPhysicalDot = isPhysicalDot,
     }
-    -- 精确绑定当前敌对目标的 UnitGUID（即使战斗中 C_UnitAuras 完全返回空/Secret，也能精准放行这只怪的 DoT！）
-    local targetGuid = SafeGetUnitGUID("target")
-    if targetGuid and SafeUnitCheck(UnitCanAttack, "player", "target") ~= false then
-        local entry = knownDotTargets[targetGuid]
-        if not entry then
-            entry = { expiresAt = now + 22.0, dots = {} }
-            knownDotTargets[targetGuid] = entry
-        end
-        entry.expiresAt = now + 22.0
-        entry.dots[spellId] = {
+    -- 三轨精确绑定当前敌对目标（即使战斗中 UnitGUID 是 secret/nil 且 C_UnitAuras 屏蔽，也能 100% 追踪！）
+    if SafeUnitCheck(UnitCanAttack, "player", "target") ~= false then
+        local dotInfo = {
             icon          = (icon and not ns:IsSecret(icon)) and icon or nil,
             lastTickAt    = now,
             firstTickAt   = now + firstTickDelay,
+            expiresAt     = now + 22.0,
             isPhysicalDot = isPhysicalDot,
         }
+        -- 1. 绑定当前目标（切目标时自动清空，绝不串到新目标！）
+        activeTargetDots[spellId] = dotInfo
+
+        -- 2. 绑定 UnitGUID（如果可读，用于切目标后的多线 DoT）
+        local targetGuid = SafeGetUnitGUID("target")
+        if targetGuid then
+            local entry = knownDotTargets[targetGuid]
+            if not entry then
+                entry = { expiresAt = now + 22.0, dots = {} }
+                knownDotTargets[targetGuid] = entry
+            end
+            entry.expiresAt = now + 22.0
+            entry.dots[spellId] = {
+                icon          = dotInfo.icon,
+                lastTickAt    = now,
+                firstTickAt   = now + firstTickDelay,
+                isPhysicalDot = isPhysicalDot,
+            }
+        end
     end
 end
 
--- 只读查询某只怪是否在我们精确记录的 knownDotTargets（按 UnitGUID）中且已过首次跳字延迟
--- 返回: matched (bool), icon, count, hasPhysicalDot (bool), chosenSpellId, guid
-local function CheckKnownDotTarget(unit)
-    local guid = SafeGetUnitGUID(unit)
-    if not guid then return false, nil, 0, false, nil, nil end
-    local entry = knownDotTargets[guid]
-    if not entry then return false, nil, 0, false, nil, nil end
-    local now = GetTime()
-    if now > entry.expiresAt then
-        knownDotTargets[guid] = nil
-        return false, nil, 0, false, nil, nil
-    end
-    local count = 0
-    local readyCount = 0
+-- 从一个 dots 字典里只读查询已过首跳延迟的 DoT 信息
+local function QueryDotMap(dotsMap, now)
+    local count, readyCount = 0, 0
     local hasPhysicalDot = false
     local bestSpellId, bestElapsed, bestIcon = nil, -1, nil
-    for sid, dinfo in pairs(entry.dots) do
-        count = count + 1
-        if dinfo.isPhysicalDot then
-            hasPhysicalDot = true
-        end
-        if not dinfo.firstTickAt or now >= dinfo.firstTickAt then
-            readyCount = readyCount + 1
-            local el = now - (dinfo.lastTickAt or 0)
-            if el > bestElapsed then
-                bestElapsed = el
-                bestSpellId = sid
-                bestIcon = dinfo.icon
+    for sid, dinfo in pairs(dotsMap) do
+        if dinfo.expiresAt and now > dinfo.expiresAt then
+            dotsMap[sid] = nil
+        else
+            count = count + 1
+            if dinfo.isPhysicalDot then
+                hasPhysicalDot = true
+            end
+            if not dinfo.firstTickAt or now >= dinfo.firstTickAt then
+                readyCount = readyCount + 1
+                local el = now - (dinfo.lastTickAt or 0)
+                if el > bestElapsed then
+                    bestElapsed = el
+                    bestSpellId = sid
+                    bestIcon = dinfo.icon
+                end
             end
         end
     end
-    -- 只有至少 1 个 DoT 已经过了首次跳字延迟（firstTickAt），才返回 true 允许跳字！
-    return (readyCount > 0), bestIcon, count, hasPhysicalDot, bestSpellId, guid
+    return (readyCount > 0), bestIcon, count, hasPhysicalDot, bestSpellId
+end
+
+-- 只读查询某只怪是否在我们精确记录的 DoT 中且已过首次跳字延迟
+-- 返回: matched (bool), icon, count, hasPhysicalDot (bool), chosenSpellId, guid, useTargetMap (bool)
+local function CheckKnownDotTarget(unit, isSameAsTarget)
+    local now = GetTime()
+    local guid = SafeGetUnitGUID(unit)
+    if guid then
+        local entry = knownDotTargets[guid]
+        if entry then
+            if now > entry.expiresAt then
+                knownDotTargets[guid] = nil
+            else
+                local ok, ic, cnt, hPhys, sid = QueryDotMap(entry.dots, now)
+                if ok or cnt > 0 then
+                    return ok, ic, cnt, hPhys, sid, guid, false
+                end
+            end
+        end
+    end
+    -- 回退：即使 UnitGUID 在 16001 战斗中返回 Secret / nil，只要是当前目标（或指向它的 nameplate），
+    -- 直接检查绑定在当前目标上的 activeTargetDots！
+    if isSameAsTarget then
+        local ok, ic, cnt, hPhys, sid = QueryDotMap(activeTargetDots, now)
+        if ok or cnt > 0 then
+            return ok, ic, cnt, hPhys, sid, guid, true
+        end
+    end
+    return false, nil, 0, false, nil, guid, false
 end
 
 -- 仅在真正放行输出 DoT 跳字那一刻，才更新该 DoT 的 lastTickAt，避免被节流丢弃时打乱节拍！
-local function MarkKnownDotTicked(guid, spellId, now)
-    if not guid or not spellId then return end
+local function MarkKnownDotTicked(guid, spellId, now, useTargetMap)
+    if not spellId then return end
+    if useTargetMap and activeTargetDots[spellId] then
+        activeTargetDots[spellId].lastTickAt = now
+        return
+    end
+    if not guid then return end
     local entry = knownDotTargets[guid]
     if entry and entry.dots and entry.dots[spellId] then
         entry.dots[spellId].lastTickAt = now
@@ -889,8 +938,9 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local hasAoEPass  = (now - lastAoEPassTime) <= 0.20
                 local hasOwnSwing = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW)
                 local hasOwnPet   = (ns.db.showPetDamage and lastPetSpellId and (now - lastPetSpellTime) <= SPELL_MATCH_WINDOW)
+                local isSameTarget = (isTargetUnit or isTargetPlate)
                 local hasOwnDebuff, debuffDotIcon, ownDebuffCount = InspectUnitOwnDebuff(unitTarget)
-                local hasKnownDot, knownDotIcon, knownDotCount, knownHasPhysDot, knownSpellId, knownGuid = CheckKnownDotTarget(unitTarget)
+                local hasKnownDot, knownDotIcon, knownDotCount, knownHasPhysDot, knownSpellId, knownGuid, useTargetMap = CheckKnownDotTarget(unitTarget, isSameTarget)
                 local isChannelWindow  = isChannelingDmg or ((now - lastChannelCastTime) <= 7.0)
                 local isChannelHit     = isChannelingDmg and (isTargetUnit or isTargetPlate)
                 local isDmgTypeKnown   = (not ns:IsSecret(damageType) and type(damageType) == "number")
@@ -1018,7 +1068,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         return
                     end
                     lastDotEmitPerUnit[unitKey] = now
-                    MarkKnownDotTicked(knownGuid, knownSpellId, now)
+                    MarkKnownDotTicked(knownGuid, knownSpellId, now, useTargetMap)
 
                     -- 智能轮换图标：当引导技能与多个 DoT 同时存在时，不再死压成引导技能图标，
                     -- 按“最久未显示”轮换展示折磨、腐蚀术、痛苦诅咒、献祭、生命虹吸等各自的真实图标！
@@ -1183,6 +1233,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         lastCombatStartTime = GetTime()
     elseif event == "PLAYER_TARGET_CHANGED" then
         lastTargetChangeTime = GetTime()
+        activeTargetDots = {}
     elseif event == "UNIT_AURA" then
         if arg1 == "player" then
             ScanPlayerHoTs()

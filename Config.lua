@@ -4,7 +4,7 @@
 
 local ADDON_NAME, ns = ...
 ns.addonName = ADDON_NAME
-ns.version = "2.6.3"
+ns.version = "2.6.4"
 ns.DB_VERSION = 17
 
 -- 默认颜色表（RGBA）
