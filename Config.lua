@@ -4,8 +4,8 @@
 
 local ADDON_NAME, ns = ...
 ns.addonName = ADDON_NAME
-ns.version = "2.8.0"
-ns.DB_VERSION = 19
+ns.version = "2.8.1"
+ns.DB_VERSION = 20
 
 -- 默认颜色表（RGBA：经过明度与对比度精调的现代奇幻高辨识度色板，暗背景通透不闷、亮背景锐利不刺眼）
 ns.Colors = {
@@ -123,33 +123,11 @@ ns.CritStyles = {
     { key = "sticky", label = "悬停醒目", desc = "MSBT 招牌：暴击在黄金阅读区悬停更久，醒目易读（默认推荐）" },
 }
 
--- 内置三种预设：紧凑 / 均衡 / 大字（黄金比例克制美学：清晰分明、绝不拥挤重叠）
+-- 内置三种预设：紧凑 / 均衡 / 大字（原“大字”32px 升级为默认“均衡”，饱满醒目且层次分明零重叠）
 ns.Presets = {
     compact = {
         name = "紧凑",
-        desc = "精致小巧、呼吸感强，适合高密度多线 DoT 与 40 人团战",
-        settings = {
-            fontSize     = 23,
-            critScale    = 1.38,
-            iconScale    = 0.82,
-            lineSpacing  = 28,
-            scrollSpeed  = 1.02,
-            duration     = 1.18,
-            scrollHeight = 124,
-            maxLines     = 10,
-            tracks = {
-                outgoing = { x =    0, y = 130 },
-                incoming = { x = -185, y = -35 },
-                heal     = { x = -185, y =  45 },
-                alerts   = { x =    0, y = 222 },
-                gain     = { x =  285, y = -185 },
-                cc       = { x =    0, y = 280 },
-            },
-        },
-    },
-    balanced = {
-        name = "均衡",
-        desc = "黄金视觉比例，五级主次层次分明，清爽零重叠",
+        desc = "精致清爽、呼吸感强，适合高密度多线 DoT 与 40 人团战",
         settings = {
             fontSize     = 27,
             critScale    = 1.45,
@@ -169,9 +147,9 @@ ns.Presets = {
             },
         },
     },
-    large = {
-        name = "大字",
-        desc = "饱满醒目、暴击张力十足，适合大屏高分辨率远程视角",
+    balanced = {
+        name = "均衡",
+        desc = "饱满醒目、五级主次分明，远程与近战皆宜的黄金默认尺寸",
         settings = {
             fontSize     = 32,
             critScale    = 1.50,
@@ -188,6 +166,28 @@ ns.Presets = {
                 alerts   = { x =    0, y = 254 },
                 gain     = { x =  320, y = -210 },
                 cc       = { x =    0, y = 314 },
+            },
+        },
+    },
+    large = {
+        name = "大字",
+        desc = "巨幕级视觉张力，适合 2K/4K 高分辨率大屏远距视角",
+        settings = {
+            fontSize     = 37,
+            critScale    = 1.55,
+            iconScale    = 0.90,
+            lineSpacing  = 45,
+            scrollSpeed  = 0.94,
+            duration     = 1.46,
+            scrollHeight = 186,
+            maxLines     = 8,
+            tracks = {
+                outgoing = { x =    0, y = 165 },
+                incoming = { x = -215, y = -28 },
+                heal     = { x = -215, y =  65 },
+                alerts   = { x =    0, y = 266 },
+                gain     = { x =  330, y = -215 },
+                cc       = { x =    0, y = 326 },
             },
         },
     },
@@ -221,14 +221,14 @@ ns.Defaults = {
     useOutline       = false,
     fontFace         = STANDARD_TEXT_FONT,
     alpha            = 1.0,
-    fontSize         = 27,
-    critScale        = 1.45,
-    iconScale        = 0.85,
-    lineSpacing      = 33,
-    scrollSpeed      = 1.00,
-    duration         = 1.28,
-    scrollHeight     = 146,
-    maxLines         = 9,
+    fontSize         = 32,
+    critScale        = 1.50,
+    iconScale        = 0.88,
+    lineSpacing      = 39,
+    scrollSpeed      = 0.96,
+    duration         = 1.38,
+    scrollHeight     = 166,
+    maxLines         = 8,
 
     -- 提醒功能（v2.5 新增被动 Buff 触发、斩杀阶段、目标击杀、DPS 战报）
     alert = {
@@ -282,12 +282,12 @@ ns.Defaults = {
     },
 
     tracks = {
-        outgoing = { x =    0, y = 140 },
-        incoming = { x = -195, y = -35 },
-        heal     = { x = -195, y =  48 },
-        alerts   = { x =    0, y = 238 },
-        gain     = { x =  300, y = -200 },
-        cc       = { x =    0, y = 298 },
+        outgoing = { x =    0, y = 155 },
+        incoming = { x = -205, y = -30 },
+        heal     = { x = -205, y =  58 },
+        alerts   = { x =    0, y = 254 },
+        gain     = { x =  320, y = -210 },
+        cc       = { x =    0, y = 314 },
     },
 }
 
@@ -335,30 +335,50 @@ function ns:InitDB()
             ns.db.showSchoolColors = true
             ns.db.numberFormat = "short"
         end
-        if prevVersion < 19 then
-            -- v2.8.0 视觉美学全面重构：黄金比例字号与精致图标、消除隐藏连乘膨胀与重叠
-            ns.db.fontSize = 27
-            ns.db.critScale = 1.45
-            ns.db.iconScale = 0.85
-            ns.db.lineSpacing = 33
-            ns.db.scrollSpeed = 1.00
-            ns.db.duration = 1.28
-            ns.db.scrollHeight = 146
-            ns.db.maxLines = 9
+        if prevVersion < 20 then
+            -- v2.8.1：将原“大字”(32px) 升级为新的默认“均衡”预设，远程视角更饱满清晰
+            if (ns.db.preset or "balanced") == "balanced" then
+                ns.db.fontSize     = 32
+                ns.db.critScale    = 1.50
+                ns.db.iconScale    = 0.88
+                ns.db.lineSpacing  = 39
+                ns.db.scrollSpeed  = 0.96
+                ns.db.duration     = 1.38
+                ns.db.scrollHeight = 166
+                ns.db.maxLines     = 8
+            elseif ns.db.preset == "compact" then
+                ns.db.fontSize     = 27
+                ns.db.critScale    = 1.45
+                ns.db.iconScale    = 0.85
+                ns.db.lineSpacing  = 33
+                ns.db.scrollSpeed  = 1.00
+                ns.db.duration     = 1.28
+                ns.db.scrollHeight = 146
+                ns.db.maxLines     = 9
+            elseif ns.db.preset == "large" then
+                ns.db.fontSize     = 37
+                ns.db.critScale    = 1.55
+                ns.db.iconScale    = 0.90
+                ns.db.lineSpacing  = 45
+                ns.db.scrollSpeed  = 0.94
+                ns.db.duration     = 1.46
+                ns.db.scrollHeight = 186
+                ns.db.maxLines     = 8
+            end
             if ns.db.tracks then
-                if ns.db.tracks.incoming and ns.db.tracks.incoming.x == -150 then
-                    ns.db.tracks.incoming.x = -195
-                    ns.db.tracks.incoming.y = -35
+                if ns.db.tracks.incoming and (ns.db.tracks.incoming.x == -150 or ns.db.tracks.incoming.x == -195) then
+                    ns.db.tracks.incoming.x = -205
+                    ns.db.tracks.incoming.y = -30
                 end
-                if ns.db.tracks.heal and ns.db.tracks.heal.x == -150 then
-                    ns.db.tracks.heal.x = -195
-                    ns.db.tracks.heal.y = 48
+                if ns.db.tracks.heal and (ns.db.tracks.heal.x == -150 or ns.db.tracks.heal.x == -195) then
+                    ns.db.tracks.heal.x = -205
+                    ns.db.tracks.heal.y = 58
                 end
-                if ns.db.tracks.alerts and (ns.db.tracks.alerts.y or 0) >= 150 and (ns.db.tracks.alerts.y or 0) <= 200 then
-                    ns.db.tracks.alerts.y = 238
+                if ns.db.tracks.alerts and (ns.db.tracks.alerts.y or 0) >= 150 and (ns.db.tracks.alerts.y or 0) <= 240 then
+                    ns.db.tracks.alerts.y = 254
                 end
-                if ns.db.tracks.cc and (ns.db.tracks.cc.y or 0) >= 250 and (ns.db.tracks.cc.y or 0) < 292 then
-                    ns.db.tracks.cc.y = 298
+                if ns.db.tracks.cc and (ns.db.tracks.cc.y or 0) >= 250 and (ns.db.tracks.cc.y or 0) <= 300 then
+                    ns.db.tracks.cc.y = 314
                 end
             end
         end

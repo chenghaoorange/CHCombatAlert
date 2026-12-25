@@ -13,9 +13,9 @@ local Engine = {}
 ns.Engine = Engine
 
 local ICON_GAP = 5
-local OUTGOING_LANES = { 0, -47, 47, -94, 94 }
-local CRIT_LANES     = { 0, -48, 48 }
-local STREAM_LANES   = { -96, -34, 34, 96 }
+local OUTGOING_LANES = { 0, -55, 55, -110, 110 }
+local CRIT_LANES     = { 0, -56, 56 }
+local STREAM_LANES   = { -112, -39, 39, 112 }
 local streamSeedIdx  = 0
 local splitSideToggle = 1
 
@@ -460,8 +460,9 @@ local function GetVisualCenterX(align, curX, width)
 end
 
 local function GetExtraLineGap()
-    local ls = (ns.db and ns.db.lineSpacing) or 33
-    return math.max(4, ls - 26)
+    local ls = (ns.db and ns.db.lineSpacing) or 39
+    local fs = (ns.db and ns.db.fontSize) or 32
+    return math.max(4, ls - fs + 1)
 end
 
 local function OnUpdate(_, elapsed)
@@ -624,11 +625,12 @@ local function ApplyItemText(fontString, opts, isSecret)
     end
 end
 
--- 智能最少占用通道挑选器：基于活跃条目实时 2D 坐标 (px, py) 评估拥挤度，自动选出最空旷通道！
--- preferOrder == true 时（暴击/直伤）：优先抢占中心 0 C 位，被占时优雅退居左右翼；
--- preferOrder == false 时（DoT/引导/平砍）：轮转种子在四翼宽间距通道 (-96, -34, +34, +96) 均匀铺开！
+-- 智能最少占用通道挑选器：按当前字号自适应缩放通道宽度，并基于活跃条目实时 2D 坐标评估拥挤度！
 local function PickLeastCrowdedLane(laneList, activeList, anchorFrame, preferOrder)
-    local bestLane = laneList[1]
+    local laneScale = math.max(0.80, math.min(1.28, ((ns.db and ns.db.fontSize) or 32) / 32))
+    local crowdSpanX = 76 * laneScale
+    local crowdSpanY = 102 * laneScale
+    local bestLane = laneList[1] * laneScale
     local bestPenalty = 1e9
     local n = #laneList
     local offsetSeed = 0
@@ -639,7 +641,7 @@ local function PickLeastCrowdedLane(laneList, activeList, anchorFrame, preferOrd
 
     for k = 1, n do
         local idx = ((k + offsetSeed - 1) % n) + 1
-        local lx = laneList[idx]
+        local lx = math.floor(laneList[idx] * laneScale + 0.5)
         -- 若要求优先 C 位，给靠后的备选通道加极微小秩序偏置，确保空闲时必选第 1 通道（中心 0）
         local penalty = preferOrder and ((k - 1) * 1.5) or 0
         if activeList then
@@ -651,8 +653,8 @@ local function PickLeastCrowdedLane(laneList, activeList, anchorFrame, preferOrd
                         local px, py = EvalTrajectory(it, p)
                         local dx = math.abs(px - lx)
                         local dy = math.abs(py)
-                        if dx < 68 and dy < 92 then
-                            penalty = penalty + (68 - dx) * ((92 - dy) / 92) * 1.6
+                        if dx < crowdSpanX and dy < crowdSpanY then
+                            penalty = penalty + (crowdSpanX - dx) * ((crowdSpanY - dy) / crowdSpanY) * 1.6
                         end
                     end
                 end
@@ -872,25 +874,25 @@ function ns:AddMessage(opts)
     local item = AcquireItem(UIParent)
     item.trackKey = trackKey
     item.elapsed = 0
-    item.duration = opts.duration or ((ns.db.duration or 1.28) * densityDurMult)
-    local defaultScrollH = ns.db.scrollHeight or 146
+    item.duration = opts.duration or ((ns.db.duration or 1.38) * densityDurMult)
+    local defaultScrollH = ns.db.scrollHeight or 166
     if trackKey == "alerts" then
-        defaultScrollH = 42
+        defaultScrollH = 44
     elseif trackKey == "cc" then
-        defaultScrollH = 34
+        defaultScrollH = 36
     elseif trackKey == "gain" then
-        defaultScrollH = math.min(defaultScrollH, 96)
+        defaultScrollH = math.min(defaultScrollH, 104)
     end
     item.scrollHeight = opts.scrollHeight or defaultScrollH
     item.dirSign = dirSign
     item.align = def.align or "CENTER"
     item.isCrit = opts.isCrit and true or false
-    item.critScale = ns.db.critScale or 1.45
+    item.critScale = ns.db.critScale or 1.50
     item.critStyle = critStyle
     item.motionMode = motionMode
     item.iconBoost = iconBoost
     item.alphaMult = alphaMult
-    item.baseFontSize = (ns.db.fontSize or 27) * (def.scale or 1.0) * (opts.fontScale or 1.0) * densityScale
+    item.baseFontSize = (ns.db.fontSize or 32) * (def.scale or 1.0) * (opts.fontScale or 1.0) * densityScale
     item.extraOffset = startY
     item.xOffset = startX
     item.isSecret = (opts.isSecret == true) or ns:IsSecret(opts.text)

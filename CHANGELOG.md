@@ -1,5 +1,14 @@
 # 更新日志 (Changelog)
 
+## v2.8.1 (2026-12-25)
+
+### 尺寸预设梯度上调：原“大字”升级为默认“均衡”
+- **整体上调三档预设字号梯度（`DB_VERSION = 20` 自动平滑迁移）**：
+  - **均衡（默认）**：升级为原“大字”参数（`fontSize = 32`, `critScale = 1.50`, `iconScale = 0.88`, `lineSpacing = 39`, `scrollHeight = 166`），远程视角下饱满醒目且主次层次清晰。
+  - **紧凑**：顺延上调至 `fontSize = 27`（`critScale = 1.45`, `iconScale = 0.85`）。
+  - **大字**：顺延上调至 `fontSize = 37`（`critScale = 1.55`, `iconScale = 0.90`），适配 2K/4K 大屏远距视角。
+- **宽翼五通道间距随字号动态比例缩放**：`PickLeastCrowdedLane` 与 `GetExtraLineGap` 自动按当前 `fontSize / 32` 比例伸缩通道间距与呼吸留白，确保 32px/37px 大字号下同样保持 100% 零重叠。
+
 ## v2.8.0 (2026-12-25)
 
 ### 视觉美学与空间防重叠引擎 2.0 全面重构 & 四重无伤害技能过滤引擎
