@@ -608,7 +608,7 @@ function ns:AddMessage(opts)
     local critStyle = ns.db.critStyle or "sticky"
     local dirSign = (def.dir == "DOWN") and -1 or 1
     local spacingY = (ns.db.lineSpacing or 36) * (opts.isCrit and 1.15 or 1.0)
-    local spacingX = 76
+    local spacingX = 108
 
     local startX, startY, arcDir, arcAmp = ComputeInitialTrajectory(trackKey, opts, motionMode)
 
