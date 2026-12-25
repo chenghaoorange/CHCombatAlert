@@ -12,9 +12,11 @@ local _, ns = ...
 local Engine = {}
 ns.Engine = Engine
 
-local ICON_GAP = 4
-local OUTGOING_SLOTS = { -58, -26, 0, 26, 58 }
-local lastSlotIndex = 3
+local ICON_GAP = 5
+local OUTGOING_LANES = { 0, -47, 47, -94, 94 }
+local CRIT_LANES     = { 0, -48, 48 }
+local STREAM_LANES   = { -96, -34, 34, 96 }
+local streamSeedIdx  = 0
 local splitSideToggle = 1
 
 local tracks = {}
@@ -220,7 +222,7 @@ local function AcquireItem(parentFrame)
     item.iconBorder = iconBorder
 
     local icon = item:CreateTexture(nil, "ARTWORK")
-    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    icon:SetTexCoord(0.09, 0.91, 0.09, 0.91)
     item.icon = icon
 
     local text = item:CreateFontString(nil, "OVERLAY")
@@ -249,6 +251,9 @@ local function ReleaseItem(item)
     item.anchorOffsetY = 0
     item.anchorTopFallback = false
     item.alphaMult = 1.0
+    item.totalWidth = 80
+    item.visualHeight = 28
+    item.baseR, item.baseG, item.baseB, item.baseA = 1, 1, 1, 1
     item.motionMode = "fountain"
     item.critStyle = "sticky"
     table.insert(itemPool, item)
@@ -266,16 +271,23 @@ local function EvalTrajectory(item, progress)
     local easedY
     local arcX = 0
 
-    if item.staticFont then
-        easedY = progress
-    elseif item.isCrit and item.critStyle == "sticky" then
-        -- 悬停醒目暴击：前 55% 仅微移 14% 高度，方便阅读，后 45% 加速离开
-        if progress < 0.55 then
-            easedY = (progress / 0.55) * 0.14
+    if item.trackKey == "alerts" or item.trackKey == "gain" or item.trackKey == "cc" then
+        -- 独立提示与收益轨道：平稳线性缓出
+        easedY = 1 - ((1 - progress) * (1 - progress))
+    elseif item.isCrit and item.critStyle == "sticky" and item.trackKey == "outgoing" then
+        -- 悬停醒目暴击 2.0：前 12% 干脆弹升至 26% 黄金阅读位（迅速脱离底部出生口，绝不堵住后续 DoT！），
+        -- 12%~58% 优雅微浮悬停展示，后 42% 丝滑加速上升消散
+        if progress < 0.12 then
+            local t = progress / 0.12
+            easedY = (1 - (1 - t) * (1 - t)) * 0.26
+        elseif progress < 0.58 then
+            local t = (progress - 0.12) / 0.46
+            easedY = 0.26 + t * 0.14
         else
-            local t = (progress - 0.55) / 0.45
-            easedY = 0.14 + (t * t) * 0.86
+            local t = (progress - 0.58) / 0.42
+            easedY = 0.40 + (t * t) * 0.60
         end
+        arcX = (0.30 * progress + 0.70 * progress * progress) * item.arcAmp * item.arcDir
     elseif item.motionMode == "burst" then
         -- 烟花散射：前段爆发冲出，后段高空缓停消散
         local inv = 1 - progress
@@ -284,37 +296,42 @@ local function EvalTrajectory(item, progress)
         arcX = burstEase * item.arcAmp * item.arcDir
     elseif item.motionMode == "split" then
         -- 左右分流：向两侧划出圆润正弦弧线，中间完全留空
-        easedY = 0.30 * progress + 0.70 * (progress ^ 2.2)
-        arcX = math.sin(progress * math.pi * 0.65) * item.arcAmp * item.arcDir
+        easedY = 0.34 * progress + 0.66 * (progress ^ 2.0)
+        arcX = math.sin(progress * math.pi * 0.62) * item.arcAmp * item.arcDir
     elseif item.motionMode == "classic" then
         -- 经典直上：平稳柔和上升，几乎无横向漂移
-        easedY = 0.45 * progress + 0.55 * (progress * progress)
+        easedY = 0.48 * progress + 0.52 * (progress * progress)
         arcX = progress * item.arcAmp * item.arcDir
     else
-        -- 默认喷泉弧线（fountain）：初速度柔和慢稳，全程平滑渐进加速外抛
-        easedY = 0.22 * progress + 0.78 * (progress ^ 3.2)
-        arcX = (progress * progress) * item.arcAmp * item.arcDir
+        -- 默认喷泉弧线（fountain）：初速度轻快不滞留，全程丝滑外抛（incoming/heal 徽章与数字同速不追尾！）
+        easedY = 0.36 * progress + 0.64 * (progress ^ 2.1)
+        arcX = (0.25 * progress + 0.75 * progress * progress) * item.arcAmp * item.arcDir
     end
 
-    -- ClassicFCT 风格暴击微幅震动冲击（前 18% 高频衰减抖动）
+    -- ClassicFCT 风格暴击微幅震动冲击（前 16% 高频衰减抖动）
     local shakeX, shakeY = 0, 0
-    if item.isCrit and item.critStyle == "shake" and progress < 0.18 then
-        local decay = 1 - (progress / 0.18)
-        local amp = 5.5 * decay
+    if item.isCrit and item.critStyle == "shake" and progress < 0.16 then
+        local decay = 1 - (progress / 0.16)
+        local amp = 4.2 * decay
         shakeX = math.cos(progress * 135) * amp
         shakeY = math.sin(progress * 170) * (amp * 0.55)
     end
 
-    local heightMult = item.isCrit and 1.15 or 1.00
+    local heightMult = item.isCrit and 1.12 or 1.00
     local curY = item.extraOffset + (easedY * item.scrollHeight * heightMult * item.dirSign) + shakeY
     local curX = item.xOffset + arcX + shakeX
     return curX, curY
 end
 
--- 根据当前字号与宽度重新布局条目内部元素（支持图标在左或右，以及暴击金色图标边框）
+-- 根据当前字号与宽度重新布局条目内部元素
+-- 黄金设计准则：暴击字号显著放大以突出主角数字，但图标尺寸解耦克制（仅微放大至 1.10x 封顶），彻底告别遮挡画面的巨型图标！
 local function LayoutItem(item, curFontSize)
-    local iconScale = ((ns.db and ns.db.iconScale) or 0.95) * (item.iconBoost or 1.0)
-    local iconSize = math.floor(curFontSize * iconScale + 0.5)
+    local iconScale = ((ns.db and ns.db.iconScale) or 0.85) * (item.iconBoost or 1.0)
+    local iconRefFont = curFontSize
+    if item.isCrit and item.baseFontSize and item.baseFontSize > 0 then
+        iconRefFont = math.min(curFontSize, item.baseFontSize * 1.10)
+    end
+    local iconSize = math.max(12, math.floor(iconRefFont * iconScale + 0.5))
     local hasIcon = item.hasIcon
     local textWidth = item.textWidthBase * (curFontSize / item.baseFontSize)
     local iconSide = (ns.db and ns.db.iconSide) or "LEFT"
@@ -325,9 +342,13 @@ local function LayoutItem(item, curFontSize)
 
     local anchor = "CENTER"
     local totalWidth = (hasIcon and (iconSize + ICON_GAP) or 0) + textWidth
-    local boxPadX = item.hasBox and 11 or 0
-    local boxPadY = item.hasBox and 6 or 0
-    item:SetSize(math.max(40, totalWidth + boxPadX * 2), math.max(28, curFontSize + boxPadY * 2))
+    local boxPadX = item.hasBox and 7 or 0
+    local boxPadY = item.hasBox and 2 or 0
+    local frameW = math.max(30, totalWidth + boxPadX * 2)
+    local frameH = math.max(18, curFontSize + boxPadY * 2)
+    item.totalWidth = frameW
+    item.visualHeight = frameH
+    item:SetSize(frameW, frameH)
 
     local startX
     if item.align == "RIGHT" then
@@ -361,38 +382,52 @@ local function LayoutItem(item, curFontSize)
     end
 end
 
--- 计算单个条目当前帧的字体大小与透明度
+-- 计算单个条目当前帧的字体大小、高光闪现与余弦柔和淡出
 local function StepItemVisuals(item, progress, baseAlpha)
     if not item.staticFont then
         local fontSize = item.baseFontSize
         if item.isCrit then
-            local peak = item.critScale or 1.38
-            if progress < 0.08 then
-                local t = progress / 0.08
-                fontSize = item.baseFontSize * (0.65 + (peak * 1.28 - 0.65) * t)
-            elseif progress < 0.18 then
-                local t = (progress - 0.08) / 0.10
-                fontSize = item.baseFontSize * (peak * 1.28 - (peak * 0.32) * t)
-            elseif progress < 0.25 then
-                local t = (progress - 0.18) / 0.07
-                fontSize = item.baseFontSize * (peak * 0.96 + (peak * 0.04) * t)
+            local peak = item.critScale or 1.45
+            if progress < 0.07 then
+                local t = progress / 0.07
+                fontSize = item.baseFontSize * (0.76 + (peak * 1.14 - 0.76) * t)
+            elseif progress < 0.16 then
+                local t = (progress - 0.07) / 0.09
+                fontSize = item.baseFontSize * (peak * 1.14 - (peak * 0.14) * t)
             else
                 fontSize = item.baseFontSize * peak
             end
+            -- 暴击入场前 18% 亮白高光脉冲平滑融回纯正属性原色，清透有打击感且无任何杂框
+            if not item.hasBox and item.baseR then
+                if progress < 0.18 then
+                    local flash = (1.0 - progress / 0.18) * 0.42
+                    local cr = item.baseR + (1.0 - item.baseR) * (0.12 + flash)
+                    local cg = item.baseG + (1.0 - item.baseG) * (0.12 + flash)
+                    local cb = item.baseB + (1.0 - item.baseB) * (0.12 + flash)
+                    item.text:SetTextColor(cr, cg, cb, item.baseA or 1.0)
+                elseif not item.flashDone then
+                    item.flashDone = true
+                    local cr = item.baseR + (1.0 - item.baseR) * 0.10
+                    local cg = item.baseG + (1.0 - item.baseG) * 0.10
+                    local cb = item.baseB + (1.0 - item.baseB) * 0.10
+                    item.text:SetTextColor(cr, cg, cb, item.baseA or 1.0)
+                end
+            end
         else
-            if progress < 0.09 then
-                local t = progress / 0.09
-                fontSize = item.baseFontSize * (0.72 + 0.48 * t)
-            elseif progress < 0.19 then
-                local t = (progress - 0.09) / 0.10
-                fontSize = item.baseFontSize * (1.20 - 0.20 * t)
+            -- 普通与 DoT 数字：克制沉稳的微弹性切入，避免多条跳字连续大幅闪烁晃眼
+            if progress < 0.07 then
+                local t = progress / 0.07
+                fontSize = item.baseFontSize * (0.85 + 0.21 * t)
+            elseif progress < 0.15 then
+                local t = (progress - 0.07) / 0.08
+                fontSize = item.baseFontSize * (1.06 - 0.06 * t)
             else
                 fontSize = item.baseFontSize
             end
         end
 
         local curFontSize = math.max(11, fontSize)
-        if not item.lastFontSize or math.abs(curFontSize - item.lastFontSize) >= 0.4 then
+        if not item.lastFontSize or math.abs(curFontSize - item.lastFontSize) >= 0.35 then
             local flags = item.fontFlags or ns:GetFontFlags()
             item.text:SetFont(ns.db.fontFace or STANDARD_TEXT_FONT, curFontSize, flags)
             item.lastFontSize = curFontSize
@@ -400,25 +435,45 @@ local function StepItemVisuals(item, progress, baseAlpha)
         end
     end
 
-    local fadeStart = (item.isCrit and item.critStyle == "sticky") and 0.74 or 0.68
+    local fadeStart = (item.isCrit and item.critStyle == "sticky") and 0.70 or 0.66
     local alpha = 1.0
-    if progress < 0.05 then
-        alpha = progress / 0.05
+    if progress < 0.06 then
+        alpha = progress / 0.06
     elseif progress > fadeStart then
-        alpha = (1.0 - progress) / (1.0 - fadeStart)
+        local t = (progress - fadeStart) / (1.0 - fadeStart)
+        -- 余弦曲线柔化淡出，像轻烟般自然消散
+        alpha = 0.5 * (1.0 + math.cos(math.min(1.0, t) * math.pi))
     end
     local finalAlpha = alpha * baseAlpha * (item.alphaMult or 1.0)
     item:SetAlpha(math.max(0, math.min(1, finalAlpha)))
+end
+
+-- 根据对齐方式换算条目的真实水平几何中心 X（解决右对齐 incoming/heal/gain 轨道不同宽度条目的包围盒偏移！）
+local function GetVisualCenterX(align, curX, width)
+    local w = width or 72
+    if align == "RIGHT" then
+        return curX - w * 0.5
+    elseif align == "LEFT" then
+        return curX + w * 0.5
+    end
+    return curX
+end
+
+local function GetExtraLineGap()
+    local ls = (ns.db and ns.db.lineSpacing) or 33
+    return math.max(4, ls - 26)
 end
 
 local function OnUpdate(_, elapsed)
     local speed = (ns.db and ns.db.scrollSpeed) or 1.0
     local dt = elapsed * speed
     local baseAlpha = (ns.db and ns.db.alpha) or 1.0
+    local extraGapY = GetExtraLineGap()
 
     for trackKey, list in pairs(activeItems) do
         local track = tracks[trackKey]
         local holder = track and track.holder
+        local frameStates = {}
         local i = 1
         while i <= #list do
             local item = list[i]
@@ -430,37 +485,32 @@ local function OnUpdate(_, elapsed)
                 table.remove(list, i)
             else
                 local okStep = pcall(function()
-                    local curX, curY = EvalTrajectory(item, progress)
                     StepItemVisuals(item, progress, baseAlpha)
+                    local curX, curY = EvalTrajectory(item, progress)
 
                     local targetHolder = item.anchorFrame or holder
+                    local anchorPoint = item.anchorFrame and "TOP" or "CENTER"
                     if item.anchorTopFallback then
-                        -- 顶部血条回落模式：锚定到屏幕顶端靠下位置，保证始终在视角内清晰可见
-                        item:ClearAllPoints()
-                        item:SetPoint("TOP", UIParent, "TOP", curX, curY + (item.anchorOffsetY or -92))
-                    elseif targetHolder then
-                        local anchorPoint = item.anchorFrame and "TOP" or "CENTER"
-                        if item.anchorFrame and item.anchorFrame.IsShown and not item.anchorFrame:IsShown() then
-                            targetHolder = holder
-                            anchorPoint = "CENTER"
-                        end
-                        local drawY = curY + (item.anchorOffsetY or 0)
-                        -- 兜底顶边钳制：确保任何视角下数字都不会飞出屏幕最顶端
-                        if UIParent.GetTop and targetHolder.GetTop then
-                            local okU, uiTop = pcall(UIParent.GetTop, UIParent)
-                            local okT, tRef = pcall(function()
-                                return (anchorPoint == "TOP") and targetHolder:GetTop() or select(2, targetHolder:GetCenter())
-                            end)
-                            if okU and okT and uiTop and tRef and not ns:IsSecret(uiTop) and not ns:IsSecret(tRef) then
-                                local maxDrawY = (uiTop - tRef) - 38
-                                if drawY > maxDrawY then
-                                    drawY = maxDrawY
-                                end
-                            end
-                        end
-                        item:ClearAllPoints()
-                        item:SetPoint(item.align, targetHolder, anchorPoint, curX, drawY)
+                        targetHolder = UIParent
+                        anchorPoint = "TOP"
+                    elseif item.anchorFrame and item.anchorFrame.IsShown and not item.anchorFrame:IsShown() then
+                        targetHolder = holder
+                        anchorPoint = "CENTER"
                     end
+
+                    local w = item.totalWidth or 76
+                    local h = item.visualHeight or 26
+                    table.insert(frameStates, {
+                        item         = item,
+                        targetHolder = targetHolder,
+                        anchorPoint  = anchorPoint,
+                        curX         = curX,
+                        curY         = curY,
+                        centerX      = GetVisualCenterX(item.align, curX, w),
+                        w            = w,
+                        h            = h,
+                        progress     = progress,
+                    })
                 end)
 
                 if okStep then
@@ -471,6 +521,74 @@ local function OnUpdate(_, elapsed)
                     table.remove(list, i)
                 end
             end
+        end
+
+        -- 第二阶段：实时帧间丝滑防追尾排斥（Dynamic Frame Separation）
+        -- 解决不同运动曲线（如慢速微浮的 sticky 暴击 vs 连续上升的 DoT/引导）在半空中追尾交叉造成的任何重叠！
+        if #frameStates > 1 then
+            table.sort(frameStates, function(a, b)
+                local dirA = a.item.dirSign or 1
+                local ya = a.curY * dirA
+                local yb = b.curY * dirA
+                if math.abs(ya - yb) > 0.5 then
+                    return ya < yb
+                end
+                return a.progress < b.progress
+            end)
+
+            for aIdx = 2, #frameStates do
+                local hi = frameStates[aIdx]
+                if hi.progress < 0.88 then
+                    local dir = hi.item.dirSign or 1
+                    for bIdx = 1, aIdx - 1 do
+                        local lo = frameStates[bIdx]
+                        if lo.targetHolder and hi.targetHolder == lo.targetHolder
+                            and hi.item.anchorTopFallback == lo.item.anchorTopFallback
+                            and lo.progress < 0.88
+                        then
+                            local minGapX = (hi.w + lo.w) * 0.46 + 4
+                            local minGapY = (hi.h + lo.h) * 0.50 + extraGapY
+                            if math.abs(hi.centerX - lo.centerX) < minGapX then
+                                local spanY = (hi.curY - lo.curY) * dir
+                                if spanY > -minGapY and spanY < minGapY then
+                                    local push = (minGapY - spanY) * dir
+                                    hi.curY = hi.curY + push
+                                    -- 将推开位移记忆进 extraOffset，保证后续帧平滑延续不回弹抖动
+                                    hi.item.extraOffset = hi.item.extraOffset + push * 0.90
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        -- 第三阶段：统一提交最终像素锚点与屏幕顶边安全钳制
+        for sIdx = 1, #frameStates do
+            local st = frameStates[sIdx]
+            local item = st.item
+            pcall(function()
+                if item.anchorTopFallback then
+                    item:ClearAllPoints()
+                    item:SetPoint("TOP", UIParent, "TOP", st.curX, st.curY + (item.anchorOffsetY or -92))
+                elseif st.targetHolder then
+                    local drawY = st.curY + (item.anchorOffsetY or 0)
+                    if UIParent.GetTop and st.targetHolder.GetTop then
+                        local okU, uiTop = pcall(UIParent.GetTop, UIParent)
+                        local okT, tRef = pcall(function()
+                            return (st.anchorPoint == "TOP") and st.targetHolder:GetTop() or select(2, st.targetHolder:GetCenter())
+                        end)
+                        if okU and okT and uiTop and tRef and not ns:IsSecret(uiTop) and not ns:IsSecret(tRef) then
+                            local maxDrawY = (uiTop - tRef) - 38
+                            if drawY > maxDrawY then
+                                drawY = maxDrawY
+                            end
+                        end
+                    end
+                    item:ClearAllPoints()
+                    item:SetPoint(item.align, st.targetHolder, st.anchorPoint, st.curX, drawY)
+                end
+            end)
         end
     end
 
@@ -506,63 +624,175 @@ local function ApplyItemText(fontString, opts, isSecret)
     end
 end
 
--- 根据当前 motionStyle 计算初始坐标与抛射幅度
-local function ComputeInitialTrajectory(trackKey, opts, motionMode)
+-- 智能最少占用通道挑选器：基于活跃条目实时 2D 坐标 (px, py) 评估拥挤度，自动选出最空旷通道！
+-- preferOrder == true 时（暴击/直伤）：优先抢占中心 0 C 位，被占时优雅退居左右翼；
+-- preferOrder == false 时（DoT/引导/平砍）：轮转种子在四翼宽间距通道 (-96, -34, +34, +96) 均匀铺开！
+local function PickLeastCrowdedLane(laneList, activeList, anchorFrame, preferOrder)
+    local bestLane = laneList[1]
+    local bestPenalty = 1e9
+    local n = #laneList
+    local offsetSeed = 0
+    if not preferOrder then
+        streamSeedIdx = (streamSeedIdx + 1) % n
+        offsetSeed = streamSeedIdx
+    end
+
+    for k = 1, n do
+        local idx = ((k + offsetSeed - 1) % n) + 1
+        local lx = laneList[idx]
+        -- 若要求优先 C 位，给靠后的备选通道加极微小秩序偏置，确保空闲时必选第 1 通道（中心 0）
+        local penalty = preferOrder and ((k - 1) * 1.5) or 0
+        if activeList then
+            for i = 1, #activeList do
+                local it = activeList[i]
+                if it.anchorFrame == anchorFrame then
+                    local p = math.min(0.99, it.elapsed / math.max(0.1, it.duration))
+                    if p < 0.72 then
+                        local px, py = EvalTrajectory(it, p)
+                        local dx = math.abs(px - lx)
+                        local dy = math.abs(py)
+                        if dx < 68 and dy < 92 then
+                            penalty = penalty + (68 - dx) * ((92 - dy) / 92) * 1.6
+                        end
+                    end
+                end
+            end
+        end
+        if penalty < bestPenalty then
+            bestPenalty = penalty
+            bestLane = lx
+        end
+    end
+    return bestLane
+end
+
+-- 根据当前 motionStyle 与战斗语义（暴击/直伤/持续流/副目标）计算初始坐标与抛射幅度
+local function ComputeInitialTrajectory(trackKey, opts, motionMode, activeList, anchorFrame)
     local startX = opts.xOffset or 0
-    local startY = 0
+    local startY = opts.yOffset or 0
     local arcDir = 0
     local arcAmp = 0
 
-    if trackKey == "outgoing" and opts.plateUnit and (ns.db.plateAnchor ~= false) and not opts.box then
-        -- 锚定到具体副目标姓名板头顶时紧凑弹跳
-        startX = math.random(-14, 14)
-        startY = math.random(0, 8)
-        arcDir = (startX < 0) and -1 or 1
-        arcAmp = math.random(8, 16)
+    if trackKey == "outgoing" and (opts.isMainTarget == false) and opts.plateUnit and (ns.db.plateAnchor ~= false) and not opts.box then
+        -- 仅【副目标 AoE】使用紧凑扇形（避免串到旁边另一只怪血条上）；主目标 100% 启用完整轨迹空间！
+        local subLanes = { 0, -32, 32 }
+        local lx = PickLeastCrowdedLane(subLanes, activeList, anchorFrame, true)
+        startX = lx + math.random(-2, 2)
+        startY = startY + math.random(0, 5)
+        arcDir = (startX < 0) and -1 or ((startX > 0) and 1 or ((math.random(0, 1) == 0) and -1 or 1))
+        arcAmp = math.random(6, 12)
     elseif trackKey == "outgoing" and not opts.box then
         if motionMode == "split" then
             splitSideToggle = -splitSideToggle
             arcDir = splitSideToggle
-            startX = startX + arcDir * math.random(36, 52)
-            startY = math.random(-6, 8)
-            arcAmp = opts.isCrit and math.random(44, 62) or math.random(32, 48)
+            startX = startX + arcDir * (opts.isCrit and 28 or math.random(40, 58))
+            startY = startY + (opts.isCrit and 10 or math.random(-2, 6))
+            arcAmp = opts.isCrit and 34 or math.random(26, 42)
         elseif motionMode == "burst" then
-            local nextIdx = math.random(1, #OUTGOING_SLOTS - 1)
-            if nextIdx >= lastSlotIndex then nextIdx = nextIdx + 1 end
-            lastSlotIndex = nextIdx
-            local baseSlotX = OUTGOING_SLOTS[nextIdx]
-            startX = startX + baseSlotX * 0.65 + math.random(-8, 8)
-            startY = math.random(-4, 12)
+            local pool = opts.isCrit and CRIT_LANES or OUTGOING_LANES
+            local baseSlotX = PickLeastCrowdedLane(pool, activeList, anchorFrame, opts.isCrit)
+            startX = startX + baseSlotX * 0.72 + math.random(-3, 3)
+            startY = startY + (opts.isCrit and 10 or math.random(-2, 6))
             arcDir = (baseSlotX < 0) and -1 or ((baseSlotX > 0) and 1 or ((math.random(0, 1) == 0) and -1 or 1))
-            arcAmp = opts.isCrit and math.random(46, 72) or math.random(32, 58)
+            arcAmp = opts.isCrit and math.random(34, 48) or math.random(26, 44)
         elseif motionMode == "classic" then
-            startX = startX + math.random(-16, 16)
-            startY = math.random(-4, 6)
+            local classicLanes = { 0, -34, 34 }
+            startX = startX + PickLeastCrowdedLane(classicLanes, activeList, anchorFrame, true) + math.random(-2, 2)
+            startY = startY + (opts.isCrit and 8 or 0)
             arcDir = (startX < 0) and -1 or 1
-            arcAmp = math.random(4, 10)
+            arcAmp = math.random(2, 6)
         else
-            -- fountain 默认 5 槽位扇形
-            local nextIdx = math.random(1, #OUTGOING_SLOTS - 1)
-            if nextIdx >= lastSlotIndex then nextIdx = nextIdx + 1 end
-            lastSlotIndex = nextIdx
-            local baseSlotX = OUTGOING_SLOTS[nextIdx]
-            startX = startX + baseSlotX * 1.15 + math.random(-8, 8)
-            startY = startY + math.random(-6, 8)
-            arcDir = (baseSlotX < 0) and -1 or ((baseSlotX > 0) and 1 or ((math.random(0, 1) == 0) and -1 or 1))
-            arcAmp = opts.isCrit and math.random(22, 34) or math.random(18, 30)
+            -- fountain 默认黄金 5 通道智能分流：
+            -- 暴击与直伤优先占领中央高光主轴 (0, ±48)；DoT/引导/平砍分流至四翼宽间距通道 (-96, -34, +34, +96)，横向天然零交叉！
+            local pool
+            local preferCenter = false
+            if opts.isCrit then
+                pool = CRIT_LANES
+                preferCenter = true
+            elseif opts.isStream then
+                pool = STREAM_LANES
+                preferCenter = false
+            else
+                pool = OUTGOING_LANES
+                preferCenter = true
+            end
+            local baseSlotX = PickLeastCrowdedLane(pool, activeList, anchorFrame, preferCenter)
+            startX = startX + baseSlotX + math.random(-2, 2)
+            startY = startY + (opts.isCrit and 10 or math.random(0, 4))
+            arcDir = (baseSlotX < 0) and -1 or ((baseSlotX > 0) and 1 or 0)
+            if math.abs(baseSlotX) >= 80 then
+                arcAmp = math.random(10, 16)
+            elseif math.abs(baseSlotX) >= 30 then
+                arcAmp = math.random(7, 13)
+            else
+                arcAmp = opts.isCrit and 0 or math.random(0, 6)
+            end
         end
     elseif trackKey == "outgoing" and opts.box then
         arcDir = (startX < 0) and -1 or ((startX > 0) and 1 or 0)
-        arcAmp = 14
+        arcAmp = (startX == 0) and 0 or 8
     elseif trackKey == "incoming" then
         arcDir = -1
-        arcAmp = math.random(12, 22)
+        arcAmp = 10
     elseif trackKey == "heal" then
-        arcDir = (math.random(0, 1) == 0) and -1 or 1
-        arcAmp = math.random(10, 18)
+        arcDir = -1
+        arcAmp = 10
     end
 
     return startX, startY, arcDir, arcAmp
+end
+
+-- 自底向上级联防碰撞推开（Cascading Anti-Overlap Solver）：
+-- 基于真实对齐几何中心与像素宽高检测同列重叠，并按当前垂直顺序逐级连锁推开！
+local function ResolveAnchorCollisions(list, anchorFrame, align, newX, newY, newW, newH, dirSign)
+    local extraGapY = GetExtraLineGap()
+    local sameAnchor = {}
+    for i = 1, #list do
+        local prev = list[i]
+        if prev.anchorFrame == anchorFrame then
+            local p = math.min(0.99, prev.elapsed / math.max(0.1, prev.duration))
+            local px, py = EvalTrajectory(prev, p)
+            local pw = prev.totalWidth or 80
+            local ph = prev.visualHeight or 26
+            table.insert(sameAnchor, {
+                item    = prev,
+                centerX = GetVisualCenterX(prev.align, px, pw),
+                y       = py,
+                w       = pw,
+                h       = ph,
+            })
+        end
+    end
+    if #sameAnchor == 0 then return end
+
+    -- 按运动方向从近（出生口）到远排序，逐层向上/向下连锁推开
+    table.sort(sameAnchor, function(a, b)
+        return (a.y * dirSign) < (b.y * dirSign)
+    end)
+
+    -- 虚拟放入刚出生的新条目作为第 0 层障碍基座
+    local placed = {
+        { centerX = GetVisualCenterX(align, newX, newW), y = newY, w = newW, h = newH }
+    }
+
+    for idx = 1, #sameAnchor do
+        local cur = sameAnchor[idx]
+        for j = 1, #placed do
+            local base = placed[j]
+            local minGapX = (cur.w + base.w) * 0.48 + 5
+            local minGapY = (cur.h + base.h) * 0.50 + extraGapY
+            if math.abs(cur.centerX - base.centerX) < minGapX then
+                local deltaY = (cur.y - base.y) * dirSign
+                if deltaY > -minGapY and deltaY < minGapY then
+                    local neededY = base.y + (minGapY * dirSign)
+                    local push = neededY - cur.y
+                    cur.y = neededY
+                    cur.item.extraOffset = cur.item.extraOffset + push
+                end
+            end
+        end
+        table.insert(placed, cur)
+    end
 end
 
 -- 在指定轨道显示一条滚动战斗文字
@@ -592,10 +822,6 @@ function ns:AddMessage(opts)
     local motionMode = (trackKey == "outgoing" and not opts.box) and (ns.db.motionStyle or "fountain") or "fountain"
     local critStyle = ns.db.critStyle or "sticky"
     local dirSign = (def.dir == "DOWN") and -1 or 1
-    local spacingY = (ns.db.lineSpacing or 36) * (opts.isCrit and 1.15 or 1.0)
-    local spacingX = 108
-
-    local startX, startY, arcDir, arcAmp = ComputeInitialTrajectory(trackKey, opts, motionMode)
 
     -- 只有在同一锚点空间（未单独挂到不同姓名板上）时做 2D 防碰撞推开，与 EvalTrajectory 完全一致
     local usePlate = (trackKey == "outgoing" and opts.plateUnit and (ns.db.plateAnchor ~= false) and C_NamePlate and C_NamePlate.GetNamePlateForUnit)
@@ -607,37 +833,27 @@ function ns:AddMessage(opts)
         end
     end
 
-    for i = #list, 1, -1 do
-        local prev = list[i]
-        if prev.anchorFrame == plateFrame then
-            local p = prev.elapsed / prev.duration
-            local prevX, prevY = EvalTrajectory(prev, p)
-            if math.abs(prevX - startX) < spacingX and math.abs(prevY - startY) < spacingY then
-                local push = (spacingY - math.abs(prevY - startY)) * dirSign
-                prev.extraOffset = prev.extraOffset + push
-            end
-        end
-    end
+    local startX, startY, arcDir, arcAmp = ComputeInitialTrajectory(trackKey, opts, motionMode, list, plateFrame)
 
-    -- 主次目标双维分层：主目标图标更大(1.18x)+100%实心；次目标缩小(0.66x/0.58x)+柔和半透明+更快消失
+    -- 主次目标双维分层：去除主目标 1.18x 冗余图标膨胀；次目标缩小(0.72x/0.64x)+柔和半透明+轻快消散
     local densityScale = 1.0
     local densityDurMult = 1.0
     local iconBoost = 1.0
-    local alphaMult = 1.0
+    local alphaMult = opts.alphaMult or 1.0
     if trackKey == "outgoing" and not opts.box then
         if opts.isMainTarget == false then
             local activeCount = #list
             if activeCount >= 6 then
-                densityScale = 0.58
-                densityDurMult = 0.55
+                densityScale = 0.64
+                densityDurMult = 0.62
             else
-                densityScale = 0.66
-                densityDurMult = 0.68
+                densityScale = 0.72
+                densityDurMult = 0.74
             end
             iconBoost = 0.88
-            alphaMult = ns.db.offTargetAlpha or 0.78
+            alphaMult = alphaMult * (ns.db.offTargetAlpha or 0.78)
         else
-            iconBoost = 1.18
+            iconBoost = 1.00
         end
     end
 
@@ -646,26 +862,35 @@ function ns:AddMessage(opts)
     end
 
     if opts.isCrit and critStyle == "sticky" then
-        densityDurMult = densityDurMult * 1.22
+        densityDurMult = densityDurMult * 1.18
     end
     if opts.isDot then
         -- DoT 跳字频率较低，略微延长停留时间以便阅读
-        densityDurMult = densityDurMult * 1.28
+        densityDurMult = densityDurMult * 1.22
     end
 
     local item = AcquireItem(UIParent)
+    item.trackKey = trackKey
     item.elapsed = 0
-    item.duration = opts.duration or ((ns.db.duration or 1.32) * densityDurMult)
-    item.scrollHeight = opts.scrollHeight or (ns.db.scrollHeight or 150)
+    item.duration = opts.duration or ((ns.db.duration or 1.28) * densityDurMult)
+    local defaultScrollH = ns.db.scrollHeight or 146
+    if trackKey == "alerts" then
+        defaultScrollH = 42
+    elseif trackKey == "cc" then
+        defaultScrollH = 34
+    elseif trackKey == "gain" then
+        defaultScrollH = math.min(defaultScrollH, 96)
+    end
+    item.scrollHeight = opts.scrollHeight or defaultScrollH
     item.dirSign = dirSign
     item.align = def.align or "CENTER"
     item.isCrit = opts.isCrit and true or false
-    item.critScale = ns.db.critScale or 1.38
+    item.critScale = ns.db.critScale or 1.45
     item.critStyle = critStyle
     item.motionMode = motionMode
     item.iconBoost = iconBoost
     item.alphaMult = alphaMult
-    item.baseFontSize = (ns.db.fontSize or 30) * (def.scale or 1.0) * (opts.fontScale or 1.0) * densityScale
+    item.baseFontSize = (ns.db.fontSize or 27) * (def.scale or 1.0) * (opts.fontScale or 1.0) * densityScale
     item.extraOffset = startY
     item.xOffset = startX
     item.isSecret = (opts.isSecret == true) or ns:IsSecret(opts.text)
@@ -673,22 +898,20 @@ function ns:AddMessage(opts)
     item.arcAmp = arcAmp
     item.lastFontSize = item.baseFontSize
     item.staticFont = (trackKey == "alerts" or trackKey == "gain" or opts.box == true) and not opts.isCrit
+    item.flashDone = false
 
     local flags = opts.fontFlags
     if not flags then
         if trackKey == "incoming" then
-            -- 玩家自身受击与防御/未命中特殊状态：强制描边，与默认无描边的打怪输出明显区分
-            if opts.box or opts.isCrit then
-                flags = "THICKOUTLINE"
-            else
-                flags = "OUTLINE"
-            end
+            -- 玩家自身受击与防御/未命中特殊状态：统一精致 OUTLINE 细描边，清晰锐利且告别笨重粗黑边
+            flags = "OUTLINE"
         else
             flags = ns:GetFontFlags()
         end
     end
     item.fontFlags = flags
     local r, g, b, a = UnpackColor(opts.color)
+    item.baseR, item.baseG, item.baseB, item.baseA = r, g, b, a
 
     local face = ns.db.fontFace or STANDARD_TEXT_FONT
     item.text:SetFont(face, item.baseFontSize, flags)
@@ -696,23 +919,20 @@ function ns:AddMessage(opts)
 
     if trackKey == "incoming" then
         item.text:SetTextColor(r, g, b, a)
-        item.text:SetShadowOffset(2.0, -2.0)
-        item.text:SetShadowColor(0.35, 0.00, 0.00, 0.96)
+        item.text:SetShadowOffset(1.4, -1.4)
+        item.text:SetShadowColor(0.28, 0.00, 0.00, 0.95)
     elseif item.isCrit and not opts.box then
-        -- 暴击：零额外控件、零背景框！单 FontString 笔芯微提亮高光 + 同属性色发光柔影
-        local coreR = r + (1.0 - r) * 0.14
-        local coreG = g + (1.0 - g) * 0.14
-        local coreB = b + (1.0 - b) * 0.14
-        local glowR = math.min(1.0, r * 1.15 + 0.08)
-        local glowG = math.min(1.0, g * 1.15 + 0.08)
-        local glowB = math.min(1.0, b * 1.15 + 0.08)
-        item.text:SetTextColor(coreR, coreG, coreB, a)
-        item.text:SetShadowOffset(2.0, -2.0)
-        item.text:SetShadowColor(glowR, glowG, glowB, 0.82)
+        -- 暴击：紧致深色混属性色微光投影（暗景有霓虹氛围，亮景刀锋般清晰不发糊！）+ 入场高光脉冲
+        local initR = r + (1.0 - r) * 0.45
+        local initG = g + (1.0 - g) * 0.45
+        local initB = b + (1.0 - b) * 0.45
+        item.text:SetTextColor(initR, initG, initB, a)
+        item.text:SetShadowOffset(1.4, -1.4)
+        item.text:SetShadowColor(r * 0.28, g * 0.28, b * 0.28, 0.94)
     else
         item.text:SetTextColor(r, g, b, a)
-        item.text:SetShadowOffset(1.5, -1.5)
-        item.text:SetShadowColor(0, 0, 0, 0.92)
+        item.text:SetShadowOffset(1.2, -1.2)
+        item.text:SetShadowColor(0, 0, 0, 0.94)
     end
 
     -- 计算文字宽度（Secret Value 安全估算，非 Secret 精确读取）
@@ -747,22 +967,32 @@ function ns:AddMessage(opts)
     item.hasBox = opts.box and true or false
     if item.hasBox then
         if trackKey == "incoming" then
-            -- 玩家自身被攻击/防御特殊徽章：暗红底色 + 100% 亮色边框，一眼区分于打怪输出
-            item:SetBackdropColor(math.max(0.20, r * 0.24), g * 0.06, b * 0.08, 0.92)
-            item:SetBackdropBorderColor(r, g, b, 1.00)
+            item:SetBackdropColor(math.max(0.10, r * 0.14), g * 0.04, b * 0.05, 0.64)
+            item:SetBackdropBorderColor(r, g, b, 0.78)
         else
-            item:SetBackdropColor(0.05, 0.04, 0.03, 0.88)
-            item:SetBackdropBorderColor(r, g, b, 0.95)
+            item:SetBackdropColor(0.04, 0.04, 0.07, 0.62)
+            item:SetBackdropBorderColor(r, g, b, 0.76)
         end
     else
         item:SetBackdropColor(0, 0, 0, 0)
         item:SetBackdropBorderColor(0, 0, 0, 0)
     end
 
-    LayoutItem(item, item.baseFontSize)
+    local initLayoutSize = item.isCrit and (item.baseFontSize * item.critScale) or item.baseFontSize
+    LayoutItem(item, initLayoutSize)
+    if item.isCrit and not item.staticFont then
+        -- 预按暴击稳定态尺寸完成精确防碰撞测算后，恢复初始字号进入弹跳曲线
+        LayoutItem(item, item.baseFontSize)
+    end
+
+    -- 在测量出真实像素宽高后执行自底向上级联防碰撞推开（彻底解决重叠！）
+    local estPeakW = item.isCrit and (item.totalWidth * 1.25) or item.totalWidth
+    local estPeakH = item.isCrit and (item.visualHeight * 1.32) or item.visualHeight
+    ResolveAnchorCollisions(list, plateFrame, item.align, startX, startY, estPeakW, estPeakH, dirSign)
 
     item.anchorFrame = plateFrame
-    item.anchorOffsetY = plateFrame and 26 or 0
+    -- 主目标姓名板上方起始高度提升至 34px，刚好越过血条上方的 Debuff 倒计时图标行，完全不遮挡血条与 Debuff 秒数！
+    item.anchorOffsetY = plateFrame and ((opts.isMainTarget == false) and 24 or 34) or 0
     item.anchorTopFallback = false
 
     -- 顶部边界智能保护：当怪物血条贴近屏幕最顶端（距顶边 < 145px）时，
@@ -872,54 +1102,51 @@ function ns:AttachLivePreview(stageFrame)
             color = ns.Colors[s.colorKey or "physical"]
         end
 
-        local scaleMult = 0.72 -- 适配预览小窗比例
-        if s.isAuto then scaleMult = scaleMult * 0.82 end
-        if s.off then scaleMult = scaleMult * 0.72 end
+        local scaleMult = 0.82 -- 适配预览小窗比例
+        if s.isAuto then scaleMult = scaleMult * 0.76 end
+        if s.off then scaleMult = scaleMult * 0.74 end
 
         local item = AcquireItem(stageFrame)
+        item.trackKey = "outgoing"
         item.elapsed = 0
-        item.duration = math.min(1.55, (ns.db.duration or 1.32) * (s.isCrit and critStyle == "sticky" and 1.15 or 0.95))
-        item.scrollHeight = 56
+        item.duration = math.min(1.50, (ns.db.duration or 1.28) * (s.isCrit and critStyle == "sticky" and 1.15 or 0.95))
+        item.scrollHeight = 58
         item.dirSign = 1
         item.align = "CENTER"
         item.isCrit = s.isCrit
-        item.critScale = ns.db.critScale or 1.38
+        item.critScale = ns.db.critScale or 1.45
         item.critStyle = critStyle
         item.motionMode = motionMode
-        item.iconBoost = s.off and 0.88 or 1.12
+        item.iconBoost = s.off and 0.88 or (s.isAuto and 0.84 or 1.00)
         item.alphaMult = s.off and (ns.db.offTargetAlpha or 0.78) or 1.0
-        item.baseFontSize = math.max(13, (ns.db.fontSize or 30) * scaleMult)
+        item.baseFontSize = math.max(13, (ns.db.fontSize or 27) * scaleMult)
         item.isSecret = false
         item.lastFontSize = item.baseFontSize
         item.staticFont = false
+        item.flashDone = false
 
-        local sx, sy, adir, aamp = ComputeInitialTrajectory("outgoing", {}, motionMode)
-        item.xOffset = sx * 0.52
-        item.extraOffset = -24 + sy * 0.4
+        local sx, sy, adir, aamp = ComputeInitialTrajectory("outgoing", { isCrit = s.isCrit, isStream = s.isAuto }, motionMode, previewItems, nil)
+        item.xOffset = sx * 0.50
+        item.extraOffset = -22 + sy * 0.4
         item.arcDir = adir
         item.arcAmp = aamp * 0.48
 
         local flags = ns:GetFontFlags()
         local face = ns.db.fontFace or STANDARD_TEXT_FONT
         local r, g, b, a = UnpackColor(color)
+        item.baseR, item.baseG, item.baseB, item.baseA = r, g, b, a
         item.text:SetFont(face, item.baseFontSize, flags)
         local formatted = ns:FormatNumber(s.num)
         local pOpts = { text = formatted, isCrit = s.isCrit }
         ApplyItemText(item.text, pOpts, false)
         if item.isCrit then
-            local coreR = r + (1.0 - r) * 0.14
-            local coreG = g + (1.0 - g) * 0.14
-            local coreB = b + (1.0 - b) * 0.14
-            local glowR = math.min(1.0, r * 1.15 + 0.08)
-            local glowG = math.min(1.0, g * 1.15 + 0.08)
-            local glowB = math.min(1.0, b * 1.15 + 0.08)
-            item.text:SetTextColor(coreR, coreG, coreB, a)
-            item.text:SetShadowOffset(1.8, -1.8)
-            item.text:SetShadowColor(glowR, glowG, glowB, 0.82)
+            item.text:SetTextColor(r + (1.0 - r) * 0.40, g + (1.0 - g) * 0.40, b + (1.0 - b) * 0.40, a)
+            item.text:SetShadowOffset(1.3, -1.3)
+            item.text:SetShadowColor(r * 0.28, g * 0.28, b * 0.28, 0.94)
         else
             item.text:SetTextColor(r, g, b, a)
-            item.text:SetShadowOffset(1, -1)
-            item.text:SetShadowColor(0, 0, 0, 0.90)
+            item.text:SetShadowOffset(1.1, -1.1)
+            item.text:SetShadowColor(0, 0, 0, 0.92)
         end
 
         local w = item.text:GetStringWidth()

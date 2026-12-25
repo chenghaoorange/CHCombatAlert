@@ -4,53 +4,53 @@
 
 local ADDON_NAME, ns = ...
 ns.addonName = ADDON_NAME
-ns.version = "2.7.5"
-ns.DB_VERSION = 18
+ns.version = "2.8.0"
+ns.DB_VERSION = 19
 
--- 默认颜色表（RGBA）
+-- 默认颜色表（RGBA：经过明度与对比度精调的现代奇幻高辨识度色板，暗背景通透不闷、亮背景锐利不刺眼）
 ns.Colors = {
-    physical   = { 1.00, 1.00, 1.00, 1.00 }, -- 物理白字（如 1184）
-    crit       = { 1.00, 0.82, 0.12, 1.00 }, -- 暴击金黄（如 2412）
-    spell      = { 1.00, 0.90, 0.35, 1.00 }, -- 法术黄字
-    pet        = { 0.82, 0.82, 0.86, 0.95 }, -- 宠物浅灰白（如 504）
-    incoming   = { 0.96, 0.27, 0.24, 1.00 }, -- 受到伤害红字（如 -238）
-    heal       = { 0.28, 0.92, 0.35, 1.00 }, -- 受到治疗绿字（如 +75）
-    healCrit   = { 0.45, 1.00, 0.50, 1.00 }, -- 暴击治疗亮绿
-    miss       = { 1.00, 0.44, 0.38, 1.00 }, -- 未命中醒目珊瑚红（远程/混战清晰显眼）
-    dodge      = { 0.35, 0.86, 1.00, 1.00 }, -- 躲闪亮青蓝
-    parry      = { 1.00, 0.86, 0.28, 1.00 }, -- 招架亮金黄
-    block      = { 1.00, 0.65, 0.22, 1.00 }, -- 格挡亮橙黄
-    immune     = { 0.96, 0.46, 1.00, 1.00 }, -- 免疫电光洋红
-    resist     = { 0.94, 0.50, 1.00, 1.00 }, -- 抵抗醒目电光紫（不再与冰霜蓝混淆）
-    interrupt  = { 0.38, 0.88, 1.00, 1.00 }, -- 打断亮青
-    absorb     = { 0.92, 0.62, 1.00, 1.00 }, -- 吸收亮粉紫
-    combat     = { 1.00, 0.68, 0.22, 1.00 }, -- 进/出战斗橙金
-    lowHealth  = { 1.00, 0.22, 0.22, 1.00 }, -- 低血量红警告
-    lowMana    = { 0.30, 0.65, 1.00, 1.00 }, -- 低蓝量蓝警告
-    cc         = { 1.00, 0.38, 0.22, 1.00 }, -- 受控警告橙红
-    proc       = { 1.00, 0.85, 0.25, 1.00 }, -- 触发金黄
+    physical   = { 0.95, 0.96, 0.98, 1.00 }, -- 物理纯净银白
+    crit       = { 1.00, 0.84, 0.18, 1.00 }, -- 物理暴击璀璨琥珀金
+    spell      = { 1.00, 0.90, 0.38, 1.00 }, -- 通用法术暖金
+    pet        = { 0.80, 0.82, 0.88, 0.92 }, -- 宠物柔和银灰
+    incoming   = { 1.00, 0.30, 0.28, 1.00 }, -- 受到伤害警示绯红
+    heal       = { 0.32, 0.94, 0.46, 1.00 }, -- 受到治疗清透春绿
+    healCrit   = { 0.48, 1.00, 0.58, 1.00 }, -- 暴击治疗亮翠绿
+    miss       = { 1.00, 0.46, 0.40, 1.00 }, -- 未命中珊瑚红
+    dodge      = { 0.38, 0.88, 1.00, 1.00 }, -- 躲闪冰晶青
+    parry      = { 1.00, 0.86, 0.30, 1.00 }, -- 招架亮金黄
+    block      = { 1.00, 0.68, 0.24, 1.00 }, -- 格挡琥珀橙
+    immune     = { 0.96, 0.48, 1.00, 1.00 }, -- 免疫电光洋红
+    resist     = { 0.92, 0.52, 1.00, 1.00 }, -- 抵抗亮紫晶
+    interrupt  = { 0.38, 0.90, 1.00, 1.00 }, -- 打断亮青
+    absorb     = { 0.92, 0.66, 1.00, 1.00 }, -- 吸收浅粉紫
+    combat     = { 1.00, 0.70, 0.24, 1.00 }, -- 进/出战斗橙金
+    lowHealth  = { 1.00, 0.24, 0.24, 1.00 }, -- 低血量红警告
+    lowMana    = { 0.34, 0.68, 1.00, 1.00 }, -- 低蓝量蓝警告
+    cc         = { 1.00, 0.40, 0.24, 1.00 }, -- 受控警告橙红
+    proc       = { 1.00, 0.86, 0.26, 1.00 }, -- 触发金黄
     ready      = { 0.45, 0.96, 0.78, 1.00 }, -- 技能就绪青绿
-    execute    = { 1.00, 0.28, 0.32, 1.00 }, -- 斩杀阶段猩红金
-    kill       = { 1.00, 0.76, 0.18, 1.00 }, -- 击杀反馈亮金
-    summary    = { 0.88, 0.90, 0.98, 1.00 }, -- 战斗小结浅银
-    gainXP     = { 0.68, 0.55, 1.00, 1.00 }, -- 经验淡紫
-    gainHonor  = { 1.00, 0.76, 0.20, 1.00 }, -- 荣誉金色
-    gainRep    = { 0.45, 0.86, 1.00, 1.00 }, -- 声望天蓝
-    gainMoney  = { 1.00, 0.84, 0.15, 1.00 }, -- 金币亮黄
-    gainLoot   = { 0.92, 0.92, 0.96, 1.00 }, -- 拾取白色
-    gainSkill  = { 0.35, 0.78, 1.00, 1.00 }, -- 技能提升蓝色
+    execute    = { 1.00, 0.30, 0.34, 1.00 }, -- 斩杀阶段猩红
+    kill       = { 1.00, 0.78, 0.20, 1.00 }, -- 击杀反馈亮金
+    summary    = { 0.88, 0.91, 0.98, 1.00 }, -- 战斗小结浅银
+    gainXP     = { 0.70, 0.58, 1.00, 1.00 }, -- 经验淡紫
+    gainHonor  = { 1.00, 0.78, 0.22, 1.00 }, -- 荣誉金色
+    gainRep    = { 0.46, 0.88, 1.00, 1.00 }, -- 声望天蓝
+    gainMoney  = { 1.00, 0.85, 0.18, 1.00 }, -- 金币亮黄
+    gainLoot   = { 0.92, 0.93, 0.97, 1.00 }, -- 拾取白色
+    gainSkill  = { 0.38, 0.80, 1.00, 1.00 }, -- 技能提升蓝色
     schools = {
-        [1]  = { 1.00, 1.00, 1.00, 1.00 }, -- 物理
-        [2]  = { 1.00, 0.92, 0.48, 1.00 }, -- 神圣
-        [4]  = { 1.00, 0.48, 0.18, 1.00 }, -- 火焰
-        [8]  = { 0.38, 0.92, 0.38, 1.00 }, -- 自然
-        [16] = { 0.45, 0.82, 1.00, 1.00 }, -- 冰霜
-        [32] = { 0.68, 0.48, 1.00, 1.00 }, -- 暗影
-        [64] = { 1.00, 0.65, 0.95, 1.00 }, -- 奥术
+        [1]  = { 0.95, 0.96, 0.98, 1.00 }, -- 物理（银白）
+        [2]  = { 1.00, 0.93, 0.52, 1.00 }, -- 神圣（圣光浅金）
+        [4]  = { 1.00, 0.50, 0.18, 1.00 }, -- 火焰（熔岩亮橙）
+        [8]  = { 0.42, 0.95, 0.48, 1.00 }, -- 自然（清脆翠绿）
+        [16] = { 0.42, 0.86, 1.00, 1.00 }, -- 冰霜（清透冰蓝）
+        [32] = { 0.78, 0.54, 1.00, 1.00 }, -- 暗影（通透星云亮紫，暗背景下不闷不糊）
+        [64] = { 0.96, 0.64, 1.00, 1.00 }, -- 奥术（星辉幻粉紫）
     },
 }
 
--- 6 条独立滚动轨道
+-- 6 条独立滚动轨道（去除隐藏连乘膨胀，scale=1.00 诚实所见即所得）
 ns.TrackDefs = {
     {
         key   = "outgoing",
@@ -59,7 +59,7 @@ ns.TrackDefs = {
         color = { 1.00, 0.82, 0.12 },
         dir   = "UP",
         align = "CENTER",
-        scale = 1.15,
+        scale = 1.00,
     },
     {
         key   = "incoming",
@@ -68,7 +68,7 @@ ns.TrackDefs = {
         color = { 0.96, 0.27, 0.24 },
         dir   = "DOWN",
         align = "RIGHT",
-        scale = 1.00,
+        scale = 0.90,
     },
     {
         key   = "heal",
@@ -77,7 +77,7 @@ ns.TrackDefs = {
         color = { 0.28, 0.92, 0.35 },
         dir   = "UP",
         align = "RIGHT",
-        scale = 0.94,
+        scale = 0.88,
     },
     {
         key   = "alerts",
@@ -86,7 +86,7 @@ ns.TrackDefs = {
         color = { 0.72, 0.78, 0.95 },
         dir   = "UP",
         align = "CENTER",
-        scale = 0.95,
+        scale = 0.92,
     },
     {
         key   = "gain",
@@ -123,71 +123,71 @@ ns.CritStyles = {
     { key = "sticky", label = "悬停醒目", desc = "MSBT 招牌：暴击在黄金阅读区悬停更久，醒目易读（默认推荐）" },
 }
 
--- 内置三种预设：紧凑 / 均衡 / 大字
+-- 内置三种预设：紧凑 / 均衡 / 大字（黄金比例克制美学：清晰分明、绝不拥挤重叠）
 ns.Presets = {
     compact = {
         name = "紧凑",
-        desc = "字号适中、节奏轻快，适合小屏幕或高密度团战",
+        desc = "精致小巧、呼吸感强，适合高密度多线 DoT 与 40 人团战",
         settings = {
-            fontSize     = 28,
-            critScale    = 1.45,
-            iconScale    = 1.00,
-            lineSpacing  = 32,
-            scrollSpeed  = 1.00,
-            duration     = 1.22,
-            scrollHeight = 128,
+            fontSize     = 23,
+            critScale    = 1.38,
+            iconScale    = 0.82,
+            lineSpacing  = 28,
+            scrollSpeed  = 1.02,
+            duration     = 1.18,
+            scrollHeight = 124,
             maxLines     = 10,
             tracks = {
-                outgoing = { x =    0, y = 125 },
-                incoming = { x = -140, y = -20 },
-                heal     = { x = -140, y =  45 },
-                alerts   = { x =    0, y = 155 },
-                gain     = { x =  280, y = -180 },
-                cc       = { x =    0, y = 265 },
+                outgoing = { x =    0, y = 130 },
+                incoming = { x = -185, y = -35 },
+                heal     = { x = -185, y =  45 },
+                alerts   = { x =    0, y = 222 },
+                gain     = { x =  285, y = -185 },
+                cc       = { x =    0, y = 280 },
             },
         },
     },
     balanced = {
         name = "均衡",
-        desc = "近战远程兼顾，字体图标清晰饱满，主次分明",
+        desc = "黄金视觉比例，五级主次层次分明，清爽零重叠",
         settings = {
-            fontSize     = 36,
-            critScale    = 1.60,
-            iconScale    = 1.08,
-            lineSpacing  = 42,
-            scrollSpeed  = 0.98,
-            duration     = 1.36,
-            scrollHeight = 168,
-            maxLines     = 8,
+            fontSize     = 27,
+            critScale    = 1.45,
+            iconScale    = 0.85,
+            lineSpacing  = 33,
+            scrollSpeed  = 1.00,
+            duration     = 1.28,
+            scrollHeight = 146,
+            maxLines     = 9,
             tracks = {
                 outgoing = { x =    0, y = 140 },
-                incoming = { x = -150, y = -20 },
-                heal     = { x = -150, y =  50 },
-                alerts   = { x =    0, y = 175 },
+                incoming = { x = -195, y = -35 },
+                heal     = { x = -195, y =  48 },
+                alerts   = { x =    0, y = 238 },
                 gain     = { x =  300, y = -200 },
-                cc       = { x =    0, y = 285 },
+                cc       = { x =    0, y = 298 },
             },
         },
     },
     large = {
         name = "大字",
-        desc = "字号更大、暴击弹出更醒目，远程团战视觉冲击力强",
+        desc = "饱满醒目、暴击张力十足，适合大屏高分辨率远程视角",
         settings = {
-            fontSize     = 42,
-            critScale    = 1.70,
-            iconScale    = 1.12,
-            lineSpacing  = 48,
-            scrollSpeed  = 0.92,
-            duration     = 1.50,
-            scrollHeight = 185,
-            maxLines     = 7,
+            fontSize     = 32,
+            critScale    = 1.50,
+            iconScale    = 0.88,
+            lineSpacing  = 39,
+            scrollSpeed  = 0.96,
+            duration     = 1.38,
+            scrollHeight = 166,
+            maxLines     = 8,
             tracks = {
                 outgoing = { x =    0, y = 155 },
-                incoming = { x = -165, y = -15 },
-                heal     = { x = -165, y =  60 },
-                alerts   = { x =    0, y = 190 },
+                incoming = { x = -205, y = -30 },
+                heal     = { x = -205, y =  58 },
+                alerts   = { x =    0, y = 254 },
                 gain     = { x =  320, y = -210 },
-                cc       = { x =    0, y = 305 },
+                cc       = { x =    0, y = 314 },
             },
         },
     },
@@ -221,14 +221,14 @@ ns.Defaults = {
     useOutline       = false,
     fontFace         = STANDARD_TEXT_FONT,
     alpha            = 1.0,
-    fontSize         = 36,
-    critScale        = 1.60,
-    iconScale        = 1.08,
-    lineSpacing      = 42,
-    scrollSpeed      = 0.98,
-    duration         = 1.36,
-    scrollHeight     = 168,
-    maxLines         = 8,
+    fontSize         = 27,
+    critScale        = 1.45,
+    iconScale        = 0.85,
+    lineSpacing      = 33,
+    scrollSpeed      = 1.00,
+    duration         = 1.28,
+    scrollHeight     = 146,
+    maxLines         = 9,
 
     -- 提醒功能（v2.5 新增被动 Buff 触发、斩杀阶段、目标击杀、DPS 战报）
     alert = {
@@ -283,11 +283,11 @@ ns.Defaults = {
 
     tracks = {
         outgoing = { x =    0, y = 140 },
-        incoming = { x = -150, y = -20 },
-        heal     = { x = -150, y =  50 },
-        alerts   = { x =    0, y = 175 },
+        incoming = { x = -195, y = -35 },
+        heal     = { x = -195, y =  48 },
+        alerts   = { x =    0, y = 238 },
         gain     = { x =  300, y = -200 },
-        cc       = { x =    0, y = 285 },
+        cc       = { x =    0, y = 298 },
     },
 }
 
@@ -335,17 +335,32 @@ function ns:InitDB()
             ns.db.showSchoolColors = true
             ns.db.numberFormat = "short"
         end
-        if prevVersion < 17 then
-            -- 兼顾远程职业（术士/法师/暗牧/猎人），默认字号与图标比例整体放大
-            ns.db.fontSize = 36
-            ns.db.critScale = 1.60
-            ns.db.iconScale = 1.08
-            ns.db.lineSpacing = 42
-            ns.db.duration = 1.36
-            ns.db.scrollHeight = 168
-        elseif prevVersion < 18 then
-            -- 默认进一步放大暴击字号倍率（配合纯字形无背景框外发光）
-            ns.db.critScale = 1.60
+        if prevVersion < 19 then
+            -- v2.8.0 视觉美学全面重构：黄金比例字号与精致图标、消除隐藏连乘膨胀与重叠
+            ns.db.fontSize = 27
+            ns.db.critScale = 1.45
+            ns.db.iconScale = 0.85
+            ns.db.lineSpacing = 33
+            ns.db.scrollSpeed = 1.00
+            ns.db.duration = 1.28
+            ns.db.scrollHeight = 146
+            ns.db.maxLines = 9
+            if ns.db.tracks then
+                if ns.db.tracks.incoming and ns.db.tracks.incoming.x == -150 then
+                    ns.db.tracks.incoming.x = -195
+                    ns.db.tracks.incoming.y = -35
+                end
+                if ns.db.tracks.heal and ns.db.tracks.heal.x == -150 then
+                    ns.db.tracks.heal.x = -195
+                    ns.db.tracks.heal.y = 48
+                end
+                if ns.db.tracks.alerts and (ns.db.tracks.alerts.y or 0) >= 150 and (ns.db.tracks.alerts.y or 0) <= 200 then
+                    ns.db.tracks.alerts.y = 238
+                end
+                if ns.db.tracks.cc and (ns.db.tracks.cc.y or 0) >= 250 and (ns.db.tracks.cc.y or 0) < 292 then
+                    ns.db.tracks.cc.y = 298
+                end
+            end
         end
         if ns.db.outlineMode == nil then
             ns.db.outlineMode = ns.db.useOutline and "OUTLINE" or "NONE"

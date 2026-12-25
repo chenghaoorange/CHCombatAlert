@@ -29,6 +29,9 @@ local ACTION_LABELS = {
 
 -- 记录玩家最近施放的【直伤攻击技能队列】与【治疗技能】
 local pendingDirectSpells = {}   -- FIFO 队列：{ spellId, castAt, expiresAt, minTravel, school, isAoE }
+local recentSentTargets   = {}   -- 记录 UNIT_SPELLCAST_SENT 的施法目标名：{ [spellId] = { target, time } }，用于瞬秒拦截对自身释放的增益/饰品/药水！
+local spellProfileCache   = {}   -- 法术伤害语义缓存：{ [spellId] = { hasDamage, isPeriodic, isPureDot } }
+local scanTooltip         = nil  -- 延迟创建的隐藏法术说明扫描器
 local lastAnySpellCastId = nil   -- 包含纯 DoT 与元素诅咒/恐惧等所有敌对法术，仅用于准确识别并显示“未命中/抵抗/免疫！”与对应技能图标
 local lastAnySpellCastTime = 0
 local lastHealSpellId = nil
@@ -110,15 +113,8 @@ local function GetActionOffset(code)
     return 0                                  -- 闪避/打断：正上方居中
 end
 
--- 玩家自身被打击/防御特殊效果横向错开偏移（位于玩家左侧 incoming 轨道）
-local function GetIncomingActionOffset(code)
-    if code == "DODGE" then return -24 end
-    if code == "PARRY" then return -12 end
-    if code == "BLOCK" then return -58 end
-    if code == "MISS"  then return -16 end
-    if code == "RESIST" then return -28 end
-    if code == "ABSORB" then return -8 end
-    if code == "IMMUNE" then return -16 end
+-- 玩家自身被打击/防御特殊效果横向偏移（统一归零右对齐，由级联碰撞引擎整齐上下排布，彻底消除徽章与数字重影！）
+local function GetIncomingActionOffset(_)
     return 0
 end
 
@@ -248,8 +244,8 @@ local function EmitCombatWord(track, code, xOffset, fontScale, icon, extraOpts)
 
     local isHighAlert = (track == "outgoing" and (code == "MISS" or code == "RESIST" or code == "IMMUNE" or code == "EVADE" or code == "REFLECT"))
     local text = isHighAlert and (label .. "！") or label
-    local finalScale = fontScale or (isHighAlert and 1.18 or 1.05)
-    local finalFlags = (track == "incoming" or isHighAlert) and "THICKOUTLINE" or nil
+    local finalScale = fontScale or (isHighAlert and 0.98 or 0.88)
+    local finalFlags = (track == "incoming" or isHighAlert) and "OUTLINE" or nil
 
     ns:AddMessage({
         track        = track or "outgoing",
@@ -259,11 +255,12 @@ local function EmitCombatWord(track, code, xOffset, fontScale, icon, extraOpts)
         fontScale    = finalScale,
         fontFlags    = finalFlags,
         box          = true,
-        isCrit       = isHighAlert and true or false,
-        duration     = isHighAlert and 1.85 or nil,
+        isCrit       = false,
+        duration     = isHighAlert and 1.55 or nil,
         plateUnit    = extraOpts and extraOpts.plateUnit or nil,
         isMainTarget = (extraOpts and extraOpts.isMainTarget ~= nil) and extraOpts.isMainTarget or true,
         xOffset      = xOffset or 0,
+        yOffset      = isHighAlert and 12 or 0,
     })
 end
 
@@ -340,9 +337,9 @@ local DAMAGE_OVERRIDE_KEYWORDS = {
 local HEAL_KEYWORDS = {
     "治疗", "愈合", "回春", "恢复", "圣光", "圣疗", "宁静", "滋养", "绽放",
     "祷言", "狂暴回复", "快速治疗", "强效治疗", "联结治疗", "苦修", "野性成长",
-    "复苏", "治疗波", "治疗链", "治疗之涌", "激流", "圣盾", "药水", "绷带", "食物",
+    "复苏", "治疗波", "治疗链", "治疗之涌", "激流", "圣盾", "治疗石", "药水", "绷带", "食物",
     "Heal", "Rejuv", "Regrowth", "Renew", "Flash", "Prayer", "Riptide",
-    "Tranquility", "Frenzied", "Lifebloom", "Nourish", "Mending", "Bandage", "Potion",
+    "Tranquility", "Frenzied", "Lifebloom", "Nourish", "Mending", "Healthstone", "Bandage", "Potion",
 }
 
 local function IsHealingSpell(spellId)
@@ -362,34 +359,34 @@ local function IsHealingSpell(spellId)
     return false
 end
 
--- 全职业 DoT / 持续引导伤害技能关键字（注意：移除“暗影灼烧/燃尽”等瞬发直伤技能，避免把直伤技能误建为持久 DoT 槽位！）
+-- 全职业 DoT / 持续引导伤害技能关键字（精准词条，绝不用“圣印/吸取法力/痛苦压制”等无直伤 Buff 泛词）
 local DOT_KEYWORDS = {
     -- 术士
-    "折磨", "腐蚀", "痛苦", "痛楚", "灾祸", "献祭", "虹吸", "无常", "吸取", "地狱烈焰", "火焰之雨", "暗影烈焰", "厄运", "末日",
-    "Torment", "Corruption", "Agony", "Bane", "Immolate", "Siphon", "Unstable Affliction", "Drain", "Hellfire", "Rain of Fire", "Seed", "Shadowflame", "Doom",
+    "折磨", "腐蚀", "痛苦诅咒", "痛苦灾祸", "痛楚", "痛苦无常", "献祭", "虹吸", "吸取生命", "吸取灵魂", "地狱烈焰", "火焰之雨", "暗影烈焰", "厄运", "末日",
+    "Torment", "Corruption", "Agony", "Bane of Agony", "Immolate", "Siphon", "Unstable Affliction", "Drain Life", "Drain Soul", "Hellfire", "Rain of Fire", "Seed of Corruption", "Shadowflame", "Doom",
     -- 牧师
     "暗言术：痛", "暗言术:痛", "吸血鬼之触", "噬灵瘟疫", "精神鞭笞", "精神灼烧", "神圣之火", "苦修",
     "Shadow Word: Pain", "Vampiric Touch", "Devouring Plague", "Mind Flay", "Mind Sear", "Holy Fire", "Penance",
     -- 德鲁伊
-    "月火", "虫群", "阳炎", "割裂", "斜掠", "痛击", "飓风", "星辰坠落", "割伤", "野性蘑菇",
-    "Moonfire", "Insect Swarm", "Sunfire", "Rip", "Rake", "Thrash", "Hurricane", "Starfall", "Lacerate",
+    "月火", "虫群", "阳炎", "割裂", "斜掠", "痛击", "飓风", "星辰坠落", "割伤", "野性蘑菇", "纠缠根须",
+    "Moonfire", "Insect Swarm", "Sunfire", "Rip", "Rake", "Thrash", "Hurricane", "Starfall", "Lacerate", "Entangling Roots",
     -- 猎人
     "毒蛇钉刺", "黑箭", "爆炸射击", "爆炸陷阱", "献祭陷阱", "乱射",
     "Serpent Sting", "Black Arrow", "Explosive Shot", "Explosive Trap", "Immolation Trap", "Volley",
     -- 盗贼
-    "绞喉", "毒药", "致命药膏", "流血", "割裂",
+    "绞喉", "致命药膏", "流血", "割裂",
     "Garrote", "Rupture", "Deadly Poison",
     -- 战士
     "撕裂", "重伤",
     "Rend", "Deep Wounds",
     -- 法师
-    "点燃", "活体炸弹", "炎爆术", "燃烧", "暴风雪", "烈焰风暴", "奥术飞弹", "霜火之箭",
-    "Ignite", "Living Bomb", "Pyroblast", "Combustion", "Blizzard", "Flamestrike", "Arcane Missiles", "Frostfire Bolt",
+    "点燃", "活体炸弹", "炎爆术", "暴风雪", "烈焰风暴", "奥术飞弹", "霜火之箭",
+    "Ignite", "Living Bomb", "Pyroblast", "Blizzard", "Flamestrike", "Arcane Missiles", "Frostfire Bolt",
     -- 萨满
     "烈焰震击", "地震", "熔岩图腾",
     "Flame Shock", "Earthquake", "Magma Totem",
     -- 圣骑士 / 死亡骑士
-    "奉献", "复仇圣印", "腐蚀圣印", "谴责", "冰霜疫病", "血之疫病", "枯萎凋零",
+    "奉献", "谴责", "冰霜疫病", "血之疫病", "枯萎凋零",
     "Consecration", "Frost Fever", "Blood Plague", "Death and Decay",
 }
 
@@ -405,11 +402,11 @@ local function IsDoTOrChannelSpell(spellId)
     return false
 end
 
--- 真正的读条引导伤害技能（CHANNEL_STOP 时自动销毁槽位，不把奉献/枯萎凋零等地面瞬发 AoE 混进来！）
+-- 真正的读条引导伤害技能（已剔除无伤害的“吸取法力/生命通道”，CHANNEL_STOP 时自动销毁槽位）
 local CHANNEL_KEYWORDS = {
-    "折磨", "吸取生命", "吸取灵魂", "吸取法力", "地狱烈焰", "火焰之雨",
+    "折磨", "吸取生命", "吸取灵魂", "地狱烈焰", "火焰之雨",
     "精神鞭笞", "精神灼烧", "苦修", "暴风雪", "奥术飞弹", "飓风", "乱射",
-    "Torment", "Drain Life", "Drain Soul", "Drain Mana", "Hellfire", "Rain of Fire",
+    "Torment", "Drain Life", "Drain Soul", "Hellfire", "Rain of Fire",
     "Mind Flay", "Mind Sear", "Penance", "Blizzard", "Arcane Missiles", "Hurricane", "Volley",
 }
 
@@ -428,37 +425,72 @@ local function IsChannelSpell(spellId)
     return IsChannelSpellName(ns:GetSpellName(spellId))
 end
 
--- 无伤害纯工具 / 诅咒 / 控制 / Buff 技能黑名单（绝不触发伤害数字或误贴图标！）
--- 注意：精准写出“元素诅咒/虚弱诅咒/浩劫灾祸”等，绝不误伤伤害技能“痛苦诅咒/痛苦灾祸/厄运诅咒”！
+-- 无伤害纯工具 / 诅咒 / 控制 / Buff / 饰品 / 消耗品 / 坐骑黑名单（第 1 道瞬发过滤字典）
+-- 注意：精准写出“元素诅咒/元素灾祸/虚弱诅咒/浩劫”等，绝不误伤伤害技能“痛苦诅咒/痛苦灾祸/厄运诅咒/末日灾祸”！
 local NON_DAMAGE_KEYWORDS = {
-    -- 术士无伤害诅咒与工具
-    "元素诅咒", "暗影诅咒", "鲁莽诅咒", "虚弱诅咒", "语言诅咒", "疲劳诅咒", "浩劫灾祸",
-    "解除诅咒", "驱散诅咒", "恐惧", "放逐", "奴役恶魔", "生命分流", "黑暗契约",
-    "魔甲术", "邪甲术", "恶魔皮肤", "侦测隐形", "魔息术", "治疗石", "灵魂石",
-    "灵魂碎裂", "召唤", "暗影防护", "感知",
+    -- 术士全系无伤害诅咒、结界、增幅、宠物契约与工具（含无限服灾祸变体）
+    "元素诅咒", "元素灾祸", "暗影诅咒", "暗影灾祸", "鲁莽诅咒", "鲁莽灾祸",
+    "虚弱诅咒", "虚弱灾祸", "语言诅咒", "语言灾祸", "疲劳诅咒", "疲劳灾祸",
+    "浩劫", "诅咒增幅", "恶魔牺牲", "恶魔支配", "灵魂链接", "恶魔优雅", "恶魔法阵", "恶魔传送门",
+    "防护暗影结界", "暗影防护", "防护火焰结界", "防护冰霜结界", "吸取法力", "生命通道",
+    "解除诅咒", "驱散诅咒", "恐惧", "嚎叫", "放逐", "奴役恶魔", "诱惑", "生命分流", "黑暗契约",
+    "魔甲术", "邪甲术", "恶魔皮肤", "侦测隐形", "魔息术", "治疗石", "灵魂石", "火焰石", "法术石",
+    "灵魂碎裂", "基尔罗格", "召唤", "感知", "不灭决心", "黑暗再生", "灵魂收割",
     "Curse of the Elements", "Curse of Shadow", "Curse of Recklessness",
-    "Curse of Weakness", "Curse of Tongues", "Curse of Exhaustion", "Bane of Havoc",
-    "Remove Curse", "Fear", "Banish", "Enslave Demon", "Life Tap", "Dark Pact",
-    -- 通用无伤害辅助 / Buff / 控场 / 姿态 / 减伤 / 驱散 / 猎人印记等
-    "嘲讽", "低吼", "盾墙", "破釜沉舟", "狂暴之怒", "战斗怒吼", "命令怒吼",
-    "挫志怒吼", "挑战怒吼", "盾牌格挡", "法术反射", "变形术", "闷棍", "致盲",
-    "闪现", "唤醒", "寒冰屏障", "寒冰护体", "法力护盾", "魔法抑制", "魔法增效",
-    "驱散", "净化", "清洁", "消毒", "圣盾", "保护祝福", "自由祝福", "牺牲祝福",
-    "拯救祝福", "王者祝福", "力量祝福", "智慧祝福", "庇护祝福", "野性印记",
-    "真言术：韧", "真言术:韧", "真言术：盾", "真言术:盾", "心灵之火", "渐隐",
-    "心灵尖啸", "沉默", "精神控制", "猎人印记", "假死", "威慑", "逃脱",
-    "守护", "水下呼吸", "追踪", "潜行", "消失", "疾跑", "闪避",
-    "战栗图腾", "净化图腾", "大地之力图腾", "风怒图腾", "治疗之泉", "法力之泉", "根基图腾",
-    "复活", "复生", "起死回生", "传送门", "炉石", "制造", "附魔", "采集",
-    "形态", "姿态", "变身", "光环",
-    "Taunt", "Growl", "Shield Wall", "Last Stand", "Polymorph", "Sap", "Blind",
-    "Blink", "Evocation", "Ice Block", "Ice Barrier", "Mana Shield", "Dispel",
+    "Curse of Weakness", "Curse of Tongues", "Curse of Exhaustion", "Havoc",
+    "Amplify Curse", "Demonic Sacrifice", "Fel Domination", "Soul Link", "Shadow Ward",
+    "Drain Mana", "Health Funnel", "Howl of Terror", "Remove Curse", "Fear", "Banish",
+    "Enslave Demon", "Life Tap", "Dark Pact", "Demonic Grace", "Demonic Circle",
+    -- 德鲁伊 / 战士 / 圣骑士 / DK 无伤害技能（咆哮、精灵之火、破甲、冲锋、圣印、树皮等）
+    "精灵之火", "挫志咆哮", "挑战咆哮", "狂奔怒吼", "野性冲锋", "树皮术", "激活", "激怒",
+    "猛虎之怒", "急奔", "生存本能", "自然之握", "休眠", "安抚动物", "荆棘术",
+    "嘲讽", "低吼", "盾墙", "破釜沉舟", "狂暴之怒", "血性狂暴", "战斗怒吼", "命令怒吼",
+    "挫志怒吼", "挑战怒吼", "刺耳怒吼", "破胆怒吼", "破甲攻击", "冲锋", "拦截", "援护",
+    "鲁莽", "死亡之愿", "横扫攻击", "反击风暴", "盾牌格挡", "法术反射", "缴械", "拳击", "盾击",
+    "圣印", "圣佑术", "圣盾", "神恩术", "神圣恳求", "复仇之怒", "制裁之锤", "忏悔", "正义之怒",
+    "保护祝福", "自由祝福", "牺牲祝福", "拯救祝福", "王者祝福", "力量祝福", "智慧祝福", "庇护祝福", "野性印记",
+    "寒冬号角", "冰封之韧", "反魔法护罩", "白骨之盾", "心灵冰冻", "绞袭", "死亡之握", "活力分流",
+    -- 法师 / 牧师 / 盗贼 / 猎人 / 萨满 无伤害辅助、控场、爆发增益与图腾
+    "变形术", "法术反制", "法术偷取", "气定神闲", "奥术强化", "冰冷血脉", "闪现", "唤醒",
+    "寒冰屏障", "寒冰护体", "法力护盾", "防护火焰", "防护冰霜", "魔法抑制", "魔法增效", "缓落", "隐形", "镜像",
+    "真言术：韧", "真言术:韧", "真言术：盾", "真言术:盾", "心灵之火", "渐隐", "心灵专注",
+    "能量灌注", "痛苦压制", "消散", "吸血鬼的拥抱", "心灵尖啸", "沉默", "精神控制", "束缚亡灵",
+    "闷棍", "致盲", "偷袭", "肾击", "脚踢", "佯攻", "切割", "冷血", "冲动", "剑刃乱舞",
+    "伺机待发", "预谋", "暗影步", "嫁祸诀窍", "拆卸", "扰乱", "开锁", "潜行", "消失", "疾跑", "闪避", "斗篷",
+    "猎人印记", "假死", "威慑", "逃脱", "误导", "急速射击", "狂野怒火", "震荡射击", "翼龙钉刺",
+    "冰冻陷阱", "冰霜陷阱", "毒蛇陷阱", "恐吓野兽", "野兽之眼", "鹰眼术", "照明弹", "守护", "追踪",
+    "嗜血", "英勇", "元素掌握", "自然迅捷", "萨满之怒", "幽魂之狼", "风剪", "妖术",
+    "闪电之盾", "水之护盾", "大地之盾", "火舌武器", "风怒武器", "石化武器", "冰封武器", "大地生命武器",
+    "战栗图腾", "净化图腾", "清毒图腾", "大地之力图腾", "风怒图腾", "空气之怒图腾", "石肤图腾",
+    "治疗之泉", "法力之泉", "法力之潮", "根基图腾", "灼热图腾", "火元素图腾", "土元素图腾",
+    -- 种族天赋、饰品主动爆发、药水合剂、工程道具、专业与坐骑
+    "亡灵意志", "血性狂怒", "石像形态", "逃命专家", "影遁", "奥术洪流", "战争践踏", "狂暴",
+    "短暂强力", "短暂能量", "不稳定的力量", "思维加速", "精华", "护符", "徽章", "饰品",
+    "推进器", "火箭靴", "降落伞", "隐形装置", "药水", "药剂", "合剂", "符文", "茶", "宝石",
+    "磨刀石", "平衡石", "巫师之油", "法力之油", "毒药", "速效药膏", "麻痹药膏", "减速药膏", "致伤药膏",
+    "驱散", "净化", "清洁", "消毒", "水下呼吸", "复活", "复生", "起死回生",
+    "传送", "炉石", "制造", "附魔", "采集", "草药", "采矿", "剥皮", "钓鱼", "烹饪", "急救",
+    "坐骑", "骑乘", "迅捷", "缰绳", "哨子", "形态", "姿态", "变身", "光环",
+    "Faerie Fire", "Demoralizing Roar", "Challenging Roar", "Barkskin", "Innervate", "Enrage",
+    "Tiger's Fury", "Dash", "Sunder Armor", "Charge", "Intercept", "Intervene", "Bloodrage",
+    "Recklessness", "Death Wish", "Disarm", "Pummel", "Shield Bash", "Counterspell", "Spellsteal",
+    "Presence of Mind", "Arcane Power", "Icy Veins", "Pain Suppression", "Power Infusion",
+    "Slice and Dice", "Cold Blood", "Adrenaline Rush", "Blade Flurry", "Preparation", "Feint",
+    "Kick", "Kidney Shot", "Cheap Shot", "Rapid Fire", "Bestial Wrath", "Misdirection",
+    "Concussive Shot", "Wyvern Sting", "Freezing Trap", "Frost Trap", "Bloodlust", "Heroism",
+    "Will of the Forsaken", "Blood Fury", "Berserking", "Stoneform", "Escape Artist", "Shadowmeld",
+    "Arcane Torrent", "War Stomp", "Taunt", "Growl", "Shield Wall", "Last Stand", "Polymorph",
+    "Sap", "Blind", "Blink", "Evocation", "Ice Block", "Ice Barrier", "Mana Shield", "Dispel",
     "Cleanse", "Hunter's Mark", "Feign Death", "Stealth", "Vanish", "Sprint", "Evasion",
 }
 
-local function IsNonDamageSpell(spellId)
-    if not spellId or ns:IsSecret(spellId) then return false end
-    local name = ns:GetSpellName(spellId)
+-- 仅针对技能说明可能只写“向敌人射击/投掷”而未出现“伤害”二字的基础远程武器动作保底白名单
+local WEAPON_SHOOT_KEYWORDS = {
+    "射击", "自动射击", "投掷",
+    "Shoot", "Auto Shot", "Throw",
+}
+
+local function IsNonDamageByKeyword(name)
     if not name or ns:IsSecret(name) or type(name) ~= "string" then return false end
     for _, kw in ipairs(NON_DAMAGE_KEYWORDS) do
         if name:find(kw, 1, true) then
@@ -468,18 +500,232 @@ local function IsNonDamageSpell(spellId)
     return false
 end
 
+-- 检查客户端原生法术友善/被动标记（纯增益 Buff 或被动技能绝不可能对怪物造成直接伤害）
+local function IsHelpfulOrPassiveOnly(spellId, spellName)
+    if C_Spell and C_Spell.IsSpellPassive then
+        local ok, pas = pcall(C_Spell.IsSpellPassive, spellId)
+        if ok and not ns:IsSecret(pas) and pas == true then return true end
+    elseif IsPassiveSpell then
+        local ok, pas = pcall(IsPassiveSpell, spellId)
+        if ok and not ns:IsSecret(pas) and pas then return true end
+    end
+
+    local helpful, harmful = nil, nil
+    if C_Spell and C_Spell.IsSpellHelpful then
+        local ok1, h1 = pcall(C_Spell.IsSpellHelpful, spellId)
+        if ok1 and not ns:IsSecret(h1) then helpful = (h1 == true) end
+    elseif IsHelpfulSpell and spellName then
+        local ok1, h1 = pcall(IsHelpfulSpell, spellName)
+        if ok1 and not ns:IsSecret(h1) then helpful = (h1 and true or false) end
+    end
+    if C_Spell and C_Spell.IsSpellHarmful then
+        local ok2, h2 = pcall(C_Spell.IsSpellHarmful, spellId)
+        if ok2 and not ns:IsSecret(h2) then harmful = (h2 == true) end
+    elseif IsHarmfulSpell and spellName then
+        local ok2, h2 = pcall(IsHarmfulSpell, spellName)
+        if ok2 and not ns:IsSecret(h2) then harmful = (h2 and true or false) end
+    end
+    if helpful == true and harmful == false then
+        return true
+    end
+    return false
+end
+
+-- 提取法术官方说明文本（优先 C_Spell.GetSpellDescription，兜底隐藏 GameTooltip 扫描）
+local function ReadSpellDescriptionText(spellId)
+    if C_Spell and C_Spell.GetSpellDescription then
+        local ok, desc = pcall(C_Spell.GetSpellDescription, spellId)
+        if ok and desc and not ns:IsSecret(desc) and type(desc) == "string" and #desc >= 6 then
+            return desc
+        end
+    elseif GetSpellDescription then
+        local ok, desc = pcall(GetSpellDescription, spellId)
+        if ok and desc and not ns:IsSecret(desc) and type(desc) == "string" and #desc >= 6 then
+            return desc
+        end
+    end
+
+    if CreateFrame and WorldFrame then
+        if not scanTooltip then
+            local okTip, tip = pcall(CreateFrame, "GameTooltip", "CHCombatAlert_ScanTooltip", nil, "GameTooltipTemplate")
+            if okTip and tip then
+                pcall(tip.SetOwner, tip, WorldFrame, "ANCHOR_NONE")
+                scanTooltip = tip
+            end
+        end
+        if scanTooltip and scanTooltip.SetSpellByID then
+            pcall(scanTooltip.SetOwner, scanTooltip, WorldFrame, "ANCHOR_NONE")
+            pcall(scanTooltip.ClearLines, scanTooltip)
+            local okSet = pcall(scanTooltip.SetSpellByID, scanTooltip, spellId)
+            if okSet and scanTooltip.NumLines then
+                local okNum, n = pcall(scanTooltip.NumLines, scanTooltip)
+                if okNum and type(n) == "number" and n >= 2 then
+                    local parts = {}
+                    for idx = 2, math.min(n, 10) do
+                        local leftFS = _G["CHCombatAlert_ScanTooltipTextLeft" .. idx]
+                        if leftFS and leftFS.GetText then
+                            local okTxt, txt = pcall(leftFS.GetText, leftFS)
+                            if okTxt and txt and not ns:IsSecret(txt) and type(txt) == "string" and txt ~= "" then
+                                table.insert(parts, txt)
+                            end
+                        end
+                    end
+                    local joined = table.concat(parts, "。")
+                    if #joined >= 6 then
+                        return joined
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- 分句级法术说明语义分析器（永久缓存）：
+-- 自动识破一切“提高法术伤害/降低受到的伤害/吸收伤害/受到伤害可能打断/反伤光环/坐骑/饰品/无伤诅咒”，
+-- 同时精准识别主动直伤、混合直伤+DoT 与纯周期 DoT！
+local function InspectSpellDamageProfile(spellId)
+    if not spellId or ns:IsSecret(spellId) then
+        return { hasDamage = false, isPeriodic = false, isPureDot = false }
+    end
+    local cached = spellProfileCache[spellId]
+    if cached then
+        return cached
+    end
+
+    local name = ns:GetSpellName(spellId)
+    if not name or ns:IsSecret(name) or type(name) ~= "string" then
+        return { hasDamage = false, isPeriodic = false, isPureDot = false }
+    end
+
+    -- 1. 命中无伤害黑名单或纯友善/被动法术 -> 直接永久缓存为无伤害！
+    if IsNonDamageByKeyword(name) or IsHelpfulOrPassiveOnly(spellId, name) then
+        local prof = { hasDamage = false, isPeriodic = false, isPureDot = false }
+        spellProfileCache[spellId] = prof
+        return prof
+    end
+
+    local isWeaponShoot = false
+    for _, kw in ipairs(WEAPON_SHOOT_KEYWORDS) do
+        if name == kw then
+            isWeaponShoot = true
+            break
+        end
+    end
+
+    -- 2. 读取技能说明文本进行分句级主动施害检验（注意：Lua 5.1 字符类 [^...] 按单字节工作，必须先用完整 3 字节 gsub 归一化为 \n 再切分！）
+    local rawDesc = ReadSpellDescriptionText(spellId)
+    if rawDesc then
+        local clean = rawDesc:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        local normalized = clean
+            :gsub("，", "\n")
+            :gsub("。", "\n")
+            :gsub("；", "\n")
+            :gsub("！", "\n")
+            :gsub("[,;%.!\r]+", "\n")
+        local directClauses = 0
+        local periodicClauses = 0
+
+        for clause in normalized:gmatch("[^\n]+") do
+            local lc = clause:lower()
+            -- 判定该分句是否为“增伤/减伤/吸收/受击打断/反伤附魔”等非直接施害修饰分句
+            local isModifierClause =
+                clause:find("伤害提高", 1, true) or clause:find("伤害增加", 1, true) or clause:find("伤害加成", 1, true)
+                or clause:find("伤害和治疗", 1, true) or clause:find("提高.-伤害") or clause:find("增加.-伤害")
+                or clause:find("伤害降低", 1, true) or clause:find("伤害减少", 1, true)
+                or clause:find("降低.-伤害") or clause:find("减少.-伤害") or clause:find("免受", 1, true)
+                or clause:find("吸收.-伤害") or clause:find("打断", 1, true) or clause:find("唤醒", 1, true)
+                or clause:find("解除.-效果") or clause:find("打破", 1, true) or clause:find("分担.-伤害")
+                or clause:find("受到.-伤害") or clause:find("承受.-伤害")
+                or clause:find("攻击它的敌人", 1, true) or clause:find("攻击你的敌人", 1, true)
+                or clause:find("对攻击者", 1, true) or clause:find("每次近战攻击", 1, true)
+                or clause:find("近战攻击有几率", 1, true) or clause:find("普通攻击有几率", 1, true)
+                or lc:find("increases? .-damage") or lc:find("damage increased") or lc:find("damage and healing")
+                or lc:find("reduces? .-damage") or lc:find("absorbs? .-damage") or lc:find("damage taken")
+                or lc:find("break .-effect") or lc:find("interrupt") or lc:find("attackers? ")
+
+            if not isModifierClause then
+                local dealsDmg =
+                    (clause:find("造成", 1, true) and (clause:find("伤害", 1, true) or clause:find("%d+%s*点")))
+                    or (clause:find("武器伤害", 1, true) ~= nil)
+                    or ((clause:find("吸取", 1, true) or clause:find("转移", 1, true) or clause:find("夺取", 1, true))
+                        and clause:find("生命", 1, true) and not clause:find("宠物", 1, true))
+                    or (lc:find("deals? ") and lc:find("damage"))
+                    or (lc:find("causes? ") and lc:find("damage"))
+                    or (lc:find("inflicts? ") and lc:find("damage"))
+                    or (lc:find("weapon damage", 1, true) ~= nil)
+                    or ((lc:find("drains? ") or lc:find("transfers? ")) and lc:find("health") and not lc:find("pet"))
+
+                if dealsDmg then
+                    local isPeriodic =
+                        (clause:find("每%s*%d*%.?%d*%s*秒") ~= nil)
+                        or (clause:find("在%s*%d+.-秒内") ~= nil)
+                        or (clause:find("持续%s*%d+.-秒") ~= nil and not clause:find("立即", 1, true))
+                        or (lc:find("over %d+") ~= nil)
+                        or (lc:find("every %d+") ~= nil)
+                    if isPeriodic then
+                        periodicClauses = periodicClauses + 1
+                    else
+                        directClauses = directClauses + 1
+                    end
+                end
+            end
+        end
+
+        local hasDmg = isWeaponShoot or (directClauses > 0) or (periodicClauses > 0)
+        local prof = {
+            hasDamage  = hasDmg,
+            isPeriodic = (periodicClauses > 0),
+            isPureDot  = (periodicClauses > 0 and directClauses == 0),
+        }
+        spellProfileCache[spellId] = prof
+        return prof
+    end
+
+    -- 3. 若说明文本暂未加载完成，不写死缓存，仅凭关键字与友善检查安全判定
+    return {
+        hasDamage  = true,
+        isPeriodic = IsDoTOrChannelSpell(spellId),
+        isPureDot  = false,
+    }
+end
+
+local function IsNonDamageSpell(spellId)
+    if not spellId or ns:IsSecret(spellId) then return true end
+    local prof = InspectSpellDamageProfile(spellId)
+    return not prof.hasDamage
+end
+
+-- 判断刚刚发出的施法是否明确以玩家本人为目标（如饰品爆发、药水、自身护盾/增益，排除唯一自残伤敌引导“地狱烈焰”）
+local function IsSelfTargetedNonAoECast(spellId, now)
+    local sent = recentSentTargets[spellId]
+    if not sent or (now - sent.time) > 2.0 then return false end
+    if not sent.target or sent.target == "" then return false end
+    local myName = SafeGetUnitName("player")
+    if myName and sent.target == myName then
+        local sName = ns:GetSpellName(spellId)
+        if sName and not ns:IsSecret(sName) and type(sName) == "string" then
+            if sName:find("地狱烈焰", 1, true) or sName:find("Hellfire", 1, true) then
+                return false
+            end
+        end
+        return true
+    end
+    return false
+end
+
 -- 纯 DoT 技能（释放瞬间【没有直接伤害】，必须等首跳时间到达后才开始第一跳！）
 -- 绝不把它们塞进 pendingDirectSpells，彻底杜绝“一释放腐蚀/痛苦就立刻误弹队友伤害”的假跳字！
 local PURE_DOT_KEYWORDS = {
-    -- 术士（含无限服真实译名“痛苦灾祸/末日灾祸”）
-    "腐蚀术", "痛苦诅咒", "痛苦灾祸", "痛楚", "生命虹吸", "痛苦无常", "厄运诅咒", "厄运灾祸", "末日灾祸",
-    "Corruption", "Curse of Agony", "Bane of Agony", "Agony", "Siphon Life", "Unstable Affliction", "Curse of Doom", "Bane of Doom",
+    -- 术士（含无限服真实译名“痛苦灾祸/末日灾祸/腐蚀之种”）
+    "腐蚀术", "腐蚀之种", "痛苦诅咒", "痛苦灾祸", "痛楚", "生命虹吸", "痛苦无常", "厄运诅咒", "厄运灾祸", "末日灾祸",
+    "Corruption", "Seed of Corruption", "Curse of Agony", "Bane of Agony", "Agony", "Siphon Life", "Unstable Affliction", "Curse of Doom", "Bane of Doom",
     -- 牧师
     "暗言术：痛", "暗言术:痛", "吸血鬼之触", "噬灵瘟疫",
     "Shadow Word: Pain", "Vampiric Touch", "Devouring Plague",
-    -- 德鲁伊 / 盗贼 / 战士 / 猎人 / DK
-    "虫群", "割裂", "绞喉", "撕裂", "毒蛇钉刺", "黑箭", "冰霜疫病", "血之疫病",
-    "Insect Swarm", "Rupture", "Garrote", "Rend", "Serpent Sting", "Black Arrow", "Frost Fever", "Blood Plague",
+    -- 德鲁伊 / 盗贼 / 战士 / 猎人 / 法师 / DK
+    "虫群", "纠缠根须", "割裂", "绞喉", "撕裂", "毒蛇钉刺", "黑箭", "活体炸弹", "冰霜疫病", "血之疫病",
+    "Insect Swarm", "Entangling Roots", "Rupture", "Garrote", "Rend", "Serpent Sting", "Black Arrow", "Living Bomb", "Frost Fever", "Blood Plague",
 }
 
 -- 物理系 DoT（战士撕裂、盗贼割裂/绞喉、德鲁伊割裂/割伤/斜掠），允许物理 damageType == 1 触发
@@ -574,7 +820,11 @@ end
 
 local function IsPureDoTSpell(spellId)
     if not spellId or ns:IsSecret(spellId) then return false end
-    return MatchKeywords(ns:GetSpellName(spellId), PURE_DOT_KEYWORDS)
+    if MatchKeywords(ns:GetSpellName(spellId), PURE_DOT_KEYWORDS) then
+        return true
+    end
+    local prof = InspectSpellDamageProfile(spellId)
+    return prof.isPureDot == true
 end
 
 -- 安全读取玩家当前法术急速倍率（如 17.3% 急速 -> 1 / 1.173 ≈ 0.852，使槽位冷却自动贴合玩家真实急速！）
@@ -875,6 +1125,44 @@ local function InspectUnitDotSlots(unit, isSameAsTarget, damageType, isDmgTypeKn
     return anyReady, anyCompatible, totalActive
 end
 
+-- 从当前活跃吸血技能（吸取生命引导 / 生命虹吸 / 噬灵瘟疫）中匹配真实吸血回血图标，告别违和的默认绿叶图标！
+local function PickActiveLeechIcon(now)
+    if isChannelingDmg and channelSpellId then
+        local cname = ns:GetSpellName(channelSpellId)
+        if MatchKeywords(cname, LEECH_DOT_KEYWORDS) then
+            return ns:GetSpellIcon(channelSpellId)
+        end
+    end
+    local bestIcon = nil
+    local bestScore = -999
+    local function ScanMap(dotsMap)
+        if not dotsMap then return end
+        for _, slot in pairs(dotsMap) do
+            if slot.isLeech and slot.icon and now <= slot.expiresAt then
+                local tp = slot.truePeriod or 2.5
+                local anchor = slot.lastTrueTickAt or slot.anchorAt or slot.appliedAt or now
+                local steps = math.max(1, math.floor((now - anchor) / tp + 0.5))
+                local expectedAt = anchor + steps * tp
+                local err = math.abs(now - expectedAt)
+                local score = 2.0 - err
+                if score > bestScore then
+                    bestScore = score
+                    bestIcon = slot.icon
+                end
+            end
+        end
+    end
+    ScanMap(activeTargetDots)
+    if not bestIcon then
+        for _, entry in pairs(knownDotTargets) do
+            if entry and now <= entry.expiresAt then
+                ScanMap(entry.dots)
+            end
+        end
+    end
+    return bestIcon
+end
+
 -- 消费一个与本次伤害最精准对号入座的【独立技能槽位】
 -- 融合：1. PLL 锁相环理论跳字相位匹配  2. 生命虹吸/吸取生命同帧回血双生联动  3. 暴击防误贴生命虹吸  4. 防饿死公平调度
 local function ConsumeReadyDotSlot(unit, isSameAsTarget, damageType, isDmgTypeKnown, isPhysicalDmg, isCrit, now)
@@ -1018,10 +1306,10 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         track     = "incoming",
                         text      = blockText,
                         color     = ns.Colors.block,
-                        fontScale = 0.96,
-                        fontFlags = "THICKOUTLINE",
+                        fontScale = 0.88,
+                        fontFlags = "OUTLINE",
                         box       = true,
-                        xOffset   = GetIncomingActionOffset("BLOCK"),
+                        xOffset   = 0,
                     })
                 end
                 if ShouldShowAmount(amount) then
@@ -1037,7 +1325,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
             elseif (flag == "ABSORB" or flag == "RESIST") then
                 -- 修复完全吸收/完全抵抗时因 amount 为 Secret Value (0) 误打出红色 "-0" 的 Bug！
                 if ns.db.showMisses and not (flag == "ABSORB" and not ns.db.showAbsorbs) then
-                    EmitCombatWord("incoming", flag, GetIncomingActionOffset(flag), 0.98)
+                    EmitCombatWord("incoming", flag, GetIncomingActionOffset(flag), 0.88)
                 end
                 if (not isAmtSecret) and type(amount) == "number" and amount > 0 then
                     ns:AddMessage({
@@ -1061,31 +1349,30 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
             end
         elseif action == "HEAL" then
             if ShouldShowAmount(amount) then
-                local healIcon = "Interface\\Icons\\Spell_Nature_HealingTouch"
+                local healIcon = nil
                 local now = GetTime()
                 -- 记录自身非直接施法的吸血回血时间戳，供同帧生命虹吸/吸取生命精准对号入座！
                 if not (lastHealSpellId and (now - lastHealSpellTime) <= 0.8) then
                     lastSelfLeechHealTime = now
                 end
-                -- 1. 优先匹配刚刚直接施放的治疗技能（一次性消费，防止下一跳也套用同一个图标）
+                -- 1. 优先匹配刚刚直接施放的治疗技能/治疗石/药水（一次性消费，防止下一跳也套用同一个图标）
                 if lastHealSpellId and (now - lastHealSpellTime) <= 0.8 then
-                    healIcon = ns:GetSpellIcon(lastHealSpellId) or healIcon
+                    healIcon = ns:GetSpellIcon(lastHealSpellId)
                     lastHealSpellId = nil
                 else
-                    -- 2. 否则按跳字周期从玩家身上的活跃 HoT 光环（回春/愈合/恢复等）中匹配真实图标
-                    local hotIcon = PickBestHoTIcon()
-                    if hotIcon then
-                        healIcon = hotIcon
-                    end
+                    -- 2. 匹配玩家身上的活跃 HoT 光环（回春/愈合/恢复等）或活跃吸血技能（吸取生命/生命虹吸/噬灵瘟疫）真实图标；
+                    -- 未知零散被动回血（如魔甲术）保持纯数字无假图标，清爽不违和！
+                    healIcon = PickBestHoTIcon() or PickActiveLeechIcon(now)
                 end
                 ns:AddMessage({
-                    track    = "heal",
-                    prefix   = "+",
-                    text     = ns:FormatNumber(amount),
-                    isSecret = isAmtSecret,
-                    color    = isCrit and ns.Colors.healCrit or ns.Colors.heal,
-                    isCrit   = isCrit,
-                    icon     = healIcon,
+                    track     = "heal",
+                    prefix    = "+",
+                    text      = ns:FormatNumber(amount),
+                    isSecret  = isAmtSecret,
+                    color     = isCrit and ns.Colors.healCrit or ns.Colors.heal,
+                    isCrit    = isCrit,
+                    icon      = healIcon,
+                    iconScale = 0.88,
                 })
             end
         elseif action == "ENERGIZE" then
@@ -1103,7 +1390,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
             local label = ACTION_LABELS[action]
             if label then
                 if action == "ABSORB" and not ns.db.showAbsorbs then return end
-                EmitCombatWord("incoming", action, GetIncomingActionOffset(action), 0.98)
+                EmitCombatWord("incoming", action, GetIncomingActionOffset(action), 0.88)
             end
         end
         return
@@ -1167,7 +1454,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local tankingTarget = isSameTarget and SafeUnitCheck(UnitIsUnit, "targettarget", "player")
                 local matchedBurst = hasOwnBurst and (not burstHitUnits[unitKey])
 
-                local icon, isPet, fontScale, iconScale, isDotTick = ns:GetAutoAttackIcon(), false, 1.0, 1.0, false
+                local icon, isPet, fontScale, iconScale, isDotTick, isStream, alphaMult = ns:GetAutoAttackIcon(), false, 1.0, 1.0, false, false, 1.0
                 local matchTag = "FALLBACK"
 
                 -- 1. 优先尝试匹配直伤技能队列（含弹道最小飞行延迟保护 + 法术系别校验，绝不让刚跳的 DoT 抢走飞行中的暗影箭！）
@@ -1188,35 +1475,42 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     matchTag = "AOE_BURST"
                 else
                     -- 3. 每技能独立跳字槽位调度器（DoT + 读条引导技能如折磨）：
-                    -- 每个技能拥有独立 nextReadyAt，并赋予普通 DoT 防饿死优先权重：
-                    -- 读折磨时，折磨与腐蚀术/痛苦灾祸/生命虹吸/献祭各自独立跳出真实图标，既不互相覆盖，也不误吞同帧跳字，更不会在团本疯跳！
+                    -- 五级黄金视觉层次：引导(0.88x)与 DoT(0.84x)比主动直伤(1.00x)精致一圈，并自动走四翼流式通道留空中心视野！
                     local dotSlot = hasReadyDotSlot and ConsumeReadyDotSlot(unitTarget, isSameTarget, damageType, isDmgTypeKnown, isPhysicalDmg, isCrit, now) or nil
                     if dotSlot then
                         icon = dotSlot.icon or icon
+                        isStream = true
                         if dotSlot.isChannel then
-                            fontScale = 0.96
-                            iconScale = 1.00
+                            fontScale = 0.88
+                            iconScale = 0.92
+                            alphaMult = isCrit and 1.00 or 0.96
                             isDotTick = false
                             matchTag = "CH_SLOT:" .. tostring(dotSlot.name)
                         else
-                            fontScale = 0.94
-                            iconScale = 0.98
+                            fontScale = 0.84
+                            iconScale = 0.90
+                            alphaMult = isCrit and 1.00 or 0.94
                             isDotTick = true
                             matchTag = "DOT_SLOT:" .. tostring(dotSlot.name)
                         end
                     elseif hasOwnSwing then
-                        -- 4. 玩家本人物理平砍
+                        -- 4. 玩家本人物理平砍（低调克制 0.75x，绝不喧宾夺主）
                         icon = ns:GetAutoAttackIcon()
                         swingAvailable = false
-                        fontScale = 0.82
-                        iconScale = 0.85
+                        isStream = true
+                        fontScale = 0.75
+                        iconScale = 0.82
+                        alphaMult = isCrit and 1.00 or 0.90
                         matchTag = "SWING"
                     elseif hasOwnPet then
                         -- 5. 宠物技能伤害
                         icon = ns:GetSpellIcon(lastPetSpellId) or icon
                         lastPetSpellId = nil
                         isPet = true
-                        fontScale = 0.86
+                        isStream = true
+                        fontScale = 0.78
+                        iconScale = 0.85
+                        alphaMult = 0.90
                         matchTag = "PET"
                     elseif hasAoEPass and (not burstHitUnits[unitKey]) then
                         -- 6. AoE 同帧副目标兜底
@@ -1226,8 +1520,10 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     elseif tankingTarget == true and isPhysicalDmg and (not isChannelingDmg) then
                         -- 7. 近战/熊T 贴脸抗怪时的物理普攻兜底
                         icon = ns:GetAutoAttackIcon()
-                        fontScale = 0.82
-                        iconScale = 0.85
+                        isStream = true
+                        fontScale = 0.75
+                        iconScale = 0.82
+                        alphaMult = isCrit and 1.00 or 0.90
                         matchTag = "TANK_MELEE"
                     elseif ns.db.filterOthers then
                         -- 严格过滤模式下：所有槽位均在各自冷却期内或无任何本人技能记录 -> 精准拦截队友/路人伤害！
@@ -1245,8 +1541,9 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         end
                         icon = ResolveOutgoingIcon(false)
                         if not isSpellDmg and icon == ns:GetAutoAttackIcon() then
-                            fontScale = 0.82
-                            iconScale = 0.85
+                            isStream = true
+                            fontScale = 0.75
+                            iconScale = 0.82
                         end
                     end
                 end
@@ -1269,7 +1566,9 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     isCrit       = isCrit,
                     fontScale    = fontScale,
                     iconScale    = iconScale,
+                    alphaMult    = alphaMult,
                     isDot        = isDotTick,
+                    isStream     = isStream,
                     plateUnit    = isPlate and unitTarget or nil,
                     isMainTarget = isSameTarget and true or false,
                 })
@@ -1293,6 +1592,10 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 if not ns.db.filterOthers or allowFlag then
                     if flag == "BLOCK" and hasOwnSwing then swingAvailable = false end
                     local topDirectId = pendingDirectSpells[1] and pendingDirectSpells[1].spellId or nil
+                    -- 若这发在途直伤法术被完全抵抗/完全吸收，立即从直伤队列消费移除，绝不残留把后续 DoT 或队友伤害误弹成该技能！
+                    if flag ~= "BLOCK" and topDirectId and (not lastAnySpellCastId or lastAnySpellCastId == topDirectId) then
+                        table.remove(pendingDirectSpells, 1)
+                    end
                     local wordIcon = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= SPELL_MATCH_WINDOW and ns:GetSpellIcon(lastAnySpellCastId))
                         or (topDirectId and ns:GetSpellIcon(topDirectId))
                         or (isChannelingDmg and channelSpellId and ns:GetSpellIcon(channelSpellId))
@@ -1302,7 +1605,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         "outgoing",
                         flag,
                         isProminent and 0 or GetActionOffset(flag),
-                        isProminent and 1.18 or 0.96,
+                        isProminent and 0.98 or 0.88,
                         isProminent and wordIcon or nil,
                         { plateUnit = isPlate and unitTarget or nil, isMainTarget = (isTargetUnit or isTargetPlate) and true or false }
                     )
@@ -1321,6 +1624,10 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 if not ns.db.filterOthers or allowWord then
                     if isMeleeWord and hasOwnSwing then swingAvailable = false end
                     local topDirectId = pendingDirectSpells[1] and pendingDirectSpells[1].spellId or nil
+                    -- 若这发在途法术发生未命中/抵抗/免疫/反射，立即从直伤队列移除，杜绝 0.5s 后借用别的伤害弹假数字！
+                    if (not isMeleeWord) and topDirectId and (not lastAnySpellCastId or lastAnySpellCastId == topDirectId) then
+                        table.remove(pendingDirectSpells, 1)
+                    end
                     local wordIcon = (not isMeleeWord) and (
                         (lastAnySpellCastId and (now - lastAnySpellCastTime) <= SPELL_MATCH_WINDOW and ns:GetSpellIcon(lastAnySpellCastId))
                         or (topDirectId and ns:GetSpellIcon(topDirectId))
@@ -1331,7 +1638,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         "outgoing",
                         action,
                         isProminent and 0 or GetActionOffset(action),
-                        isProminent and 1.18 or 0.96,
+                        isProminent and 0.98 or 0.88,
                         wordIcon,
                         { plateUnit = isPlate and unitTarget or nil, isMainTarget = (isTargetUnit or isTargetPlate) and true or false }
                     )
@@ -1409,12 +1716,18 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
     elseif event == "UNIT_COMBAT" then
         OnUnitCombat(arg1, arg2, arg3, arg4, arg5)
     elseif event == "UNIT_SPELLCAST_SENT" then
-        -- 仅对治疗技能做轻量预记录，攻击技能严格等服务器确认 UNIT_SPELLCAST_SUCCEEDED / CHANNEL_START
-        local unit, spellId = arg1, arg4
+        -- 记录施法目标名（用于瞬秒拦截对自身释放的增益/饰品/药水），并对治疗技能做轻量预记录
+        local unit, targetName, _, spellId = arg1, arg2, arg3, arg4
         if not ns:IsSecret(unit) and unit == "player" and not ns:IsSecret(spellId) and spellId then
+            local now = GetTime()
+            if not ns:IsSecret(targetName) and type(targetName) == "string" then
+                recentSentTargets[spellId] = { target = targetName, time = now }
+            else
+                recentSentTargets[spellId] = nil
+            end
             if IsHealingSpell(spellId) then
                 lastHealSpellId = spellId
-                lastHealSpellTime = GetTime()
+                lastHealSpellTime = now
             end
         end
     elseif event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED" then
@@ -1427,12 +1740,13 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
     elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
         local unit, _, spellId = arg1, arg2, arg3
         if not ns:IsSecret(unit) and unit == "player" and not ns:IsSecret(spellId) and spellId then
-            if not IsHealingSpell(spellId) and not IsNonDamageSpell(spellId) then
+            local now = GetTime()
+            if not IsHealingSpell(spellId) and not IsSelfTargetedNonAoECast(spellId, now) and not IsNonDamageSpell(spellId) then
                 isChannelingDmg = true
                 channelSpellId = spellId
                 lastAnySpellCastId = spellId
-                lastAnySpellCastTime = GetTime()
-                -- 任何读条引导伤害技能（含折磨及未来无限服新增自定义引导技能）均注册为独立引导槽位！
+                lastAnySpellCastTime = now
+                -- 任何读条引导伤害技能（含折磨及未来无限服新增自定义引导伤害技能）均注册为独立引导槽位！
                 RegisterDotOrChannelSlot(spellId, true)
             end
         end
@@ -1452,14 +1766,19 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                     lastHealSpellId = spellId
                     lastHealSpellTime = GetTime()
                 else
-                    -- 记录所有非治疗玩家法术（含纯 DoT、元素诅咒、恐惧），仅用于精准放行与展示“未命中！/抵抗！/免疫！”
-                    lastAnySpellCastId = spellId
-                    lastAnySpellCastTime = GetTime()
-                    if not IsNonDamageSpell(spellId) then
+                    local now = GetTime()
+                    local isSelfCast = IsSelfTargetedNonAoECast(spellId, now)
+                    -- 记录所有非对自身施放的玩家法术（含纯 DoT、元素诅咒、恐惧），仅用于精准放行与展示“未命中！/抵抗！/免疫！”
+                    if not isSelfCast then
+                        lastAnySpellCastId = spellId
+                        lastAnySpellCastTime = now
+                    end
+                    local prof = (not isSelfCast) and InspectSpellDamageProfile(spellId) or nil
+                    if prof and prof.hasDamage then
                         local sName = ns:GetSpellName(spellId)
                         local isCh = (isChannelingDmg and channelSpellId == spellId) or IsChannelSpell(spellId)
-                        local isPure = (not isCh) and IsPureDoTSpell(spellId)
-                        local isDot = isCh or IsDoTOrChannelSpell(spellId)
+                        local isPure = (not isCh) and (prof.isPureDot or IsPureDoTSpell(spellId))
+                        local isDot = isCh or prof.isPeriodic or IsDoTOrChannelSpell(spellId)
                         local tGuid = SafeGetUnitGUID("target")
                         Dbg(string.format("CAST_OK id=%s name=%s ch=%s dot=%s pure=%s guid=%s",
                             tostring(spellId),
@@ -1482,6 +1801,11 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                                 RegisterDotOrChannelSlot(spellId, false)
                             end
                         end
+                    else
+                        Dbg(string.format("SKIP_NON_DMG id=%s name=%s selfCast=%s",
+                            tostring(spellId),
+                            tostring(ns:GetSpellName(spellId)),
+                            tostring(isSelfCast)))
                     end
                 end
                 if ns.TrackSpellCooldown then
