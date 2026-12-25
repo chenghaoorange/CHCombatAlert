@@ -7,6 +7,12 @@ local _, ns = ...
 
 local eventFrame = CreateFrame("Frame", "CHCombatAlert_CombatLogFrame")
 
+local function Dbg(msg)
+    if ns.debugLog then
+        print("|cFF55CCFF[CHCT-DBG]|r " .. tostring(msg))
+    end
+end
+
 -- 魔兽世界国服官方标准译名表（严格区分 DODGE 躲闪 与 EVADE 闪避）
 local ACTION_LABELS = {
     MISS    = "未命中",
@@ -579,7 +585,20 @@ local function InspectUnitOwnDebuff(unit)
                 spellId = aura.spellId
                 isMine = true
             else
-                break
+                -- 回退：部分 16001 单位可能不认 HARMFUL|PLAYER，尝试 HARMFUL 并手动检查 sourceUnit
+                local ok2, aura2 = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HARMFUL")
+                if ok2 and type(aura2) == "table" then
+                    local src = aura2.sourceUnit
+                    local fromPlayer = (aura2.isFromPlayerOrPlayerPet == true)
+                    if (src and not ns:IsSecret(src) and src == "player") or (not ns:IsSecret(fromPlayer) and fromPlayer) then
+                        name = aura2.name
+                        icon = aura2.icon
+                        spellId = aura2.spellId
+                        isMine = true
+                    end
+                else
+                    break
+                end
             end
         elseif UnitDebuff then
             local dName, dIcon, _, _, _, _, caster, _, _, dSpellId = UnitDebuff(unit, i)
@@ -918,6 +937,14 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 -- （彻底移除无动作的 isOpener 放行，避免不在视野/未出手时满屏弹出队友伤害！）
                 if ns.db.filterOthers then
                     if not hasOwnAction then
+                        Dbg(string.format("DROP(noAction) unit=%s dt=%s amtSec=%s spell=%s debuff=%s(%d) known=%s ch=%s",
+                            tostring(unitTarget),
+                            ns:IsSecret(damageType) and "SECRET" or tostring(damageType),
+                            tostring(isAmtSecret),
+                            tostring(hasOwnSpell),
+                            tostring(hasOwnDebuff), ownDebuffCount,
+                            tostring(hasKnownDot),
+                            tostring(isChannelHit)))
                         return
                     end
                 end
@@ -987,6 +1014,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     end
                     local lastDotT = lastDotEmitPerUnit[unitKey] or 0
                     if (now - lastDotT) < minInterval then
+                        Dbg(string.format("DROP(throttle %.2f<%.2f) unit=%s totalDots=%d", now - lastDotT, minInterval, unitKey, totalDots))
                         return
                     end
                     lastDotEmitPerUnit[unitKey] = now
@@ -1033,6 +1061,16 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     plateUnit    = isPlate and unitTarget or nil,
                     isMainTarget = (isTargetUnit or isTargetPlate) and true or false,
                 })
+                Dbg(string.format("EMIT unit=%s dt=%s icon=%s dot=%s crit=%s spell=%s debuff=%s known=%s ch=%s",
+                    tostring(unitTarget),
+                    ns:IsSecret(damageType) and "SECRET" or tostring(damageType),
+                    tostring(icon),
+                    tostring(isDotTick),
+                    tostring(isCrit),
+                    tostring(matchedSpell),
+                    tostring(hasOwnDebuff),
+                    tostring(hasKnownDot),
+                    tostring(isChannelHit)))
             elseif (flag == "ABSORB" or flag == "BLOCK" or flag == "RESIST") and ns.db.showMisses then
                 local hasOwnSpell = (lastPlayerSpellId and (now - lastPlayerSpellTime) <= SPELL_MATCH_WINDOW)
                 local hasAnySpell = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= SPELL_MATCH_WINDOW)
@@ -1198,7 +1236,17 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                     lastAnySpellCastId = spellId
                     lastAnySpellCastTime = GetTime()
                     if not IsNonDamageSpell(spellId) then
-                        if IsPureDoTSpell(spellId) then
+                        local sName = ns:GetSpellName(spellId)
+                        local isPure = IsPureDoTSpell(spellId)
+                        local isDot = IsDoTOrChannelSpell(spellId)
+                        local tGuid = SafeGetUnitGUID("target")
+                        Dbg(string.format("CAST_OK id=%s name=%s dot=%s pure=%s guid=%s",
+                            tostring(spellId),
+                            ns:IsSecret(sName) and "SECRET" or tostring(sName),
+                            tostring(isDot),
+                            tostring(isPure),
+                            tGuid and "OK" or "NIL"))
+                        if isPure then
                             -- 纯 DoT（腐蚀术/痛苦诅咒/生命虹吸/痛/毒蛇钉刺等）释放瞬间没有直接伤害！
                             -- 不写入 lastPlayerSpellId，只登记进 RecordDoTSpell 等待首跳时间到达后才开始显示。
                             RecordDoTSpell(spellId)

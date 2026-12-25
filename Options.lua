@@ -29,6 +29,9 @@ SlashCmdList["CHCT"] = function(msg)
         ns:ResetDB()
         if ns.RefreshOptions then ns:RefreshOptions() end
         ns:Print("已恢复默认设置。")
+    elseif msg == "debug" then
+        ns.debugLog = not ns.debugLog
+        ns:Print(ns.debugLog and "已开启战斗事件诊断日志（打怪时查看聊天框）。再次输入 /chct debug 关闭。" or "已关闭战斗事件诊断日志。")
     elseif msg == "compact" or msg == "balanced" or msg == "large" then
         ns:ApplyPreset(msg)
         if ns.RefreshOptions then ns:RefreshOptions() end

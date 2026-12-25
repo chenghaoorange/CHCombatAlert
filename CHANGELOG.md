@@ -1,5 +1,12 @@
 # 更新日志 (Changelog)
 
+## v2.6.3 (2026-12-25)
+
+### 诊断与兼容性增强
+- **增加 `/chct debug` 实时诊断开关**（默认关闭，零性能开销）：开启后在聊天框输出 `CAST_OK`、`EMIT`、`DROP(noAction / throttle)` 与 `damageType` / `UnitGUID` / `Aura` 状态，方便快速定位受限环境下的 DoT 显示异常。
+- **`InspectUnitOwnDebuff` 增加 `HARMFUL` 回退扫描**：若 `HARMFUL|PLAYER` 在部分单位返回空，自动回退读取 `HARMFUL` 并检查 `sourceUnit == "player"` / `isFromPlayerOrPlayerPet`。
+- 同步 `Config.lua` 内 `ns.version` 为 `2.6.3`。
+
 ## v2.6.2 (2026-12-25)
 
 ### 关键修复：彻底消除术士单刷误出“大白剑平砍”及引导期间吞掉 DoT 图标
