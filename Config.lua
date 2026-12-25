@@ -4,7 +4,7 @@
 
 local ADDON_NAME, ns = ...
 ns.addonName = ADDON_NAME
-ns.version = "2.8.1"
+ns.version = "2.8.2"
 ns.DB_VERSION = 20
 
 -- 默认颜色表（RGBA：经过明度与对比度精调的现代奇幻高辨识度色板，暗背景通透不闷、亮背景锐利不刺眼）
@@ -99,8 +99,8 @@ ns.TrackDefs = {
     },
     {
         key   = "cc",
-        label = "受控与触发框",
-        desc  = "顶部醒目金框提醒（受控/技能触发/低血量）",
+        label = "受控与触发提醒",
+        desc  = "顶部醒目高亮提醒（受控/技能触发/低血量）",
         color = { 1.00, 0.45, 0.22 },
         dir   = "UP",
         align = "CENTER",

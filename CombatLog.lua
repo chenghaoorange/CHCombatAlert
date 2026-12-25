@@ -243,9 +243,14 @@ local function EmitCombatWord(track, code, xOffset, fontScale, icon, extraOpts)
     lastAlertTime = now
 
     local isHighAlert = (track == "outgoing" and (code == "MISS" or code == "RESIST" or code == "IMMUNE" or code == "EVADE" or code == "REFLECT"))
-    local text = isHighAlert and (label .. "！") or label
+    local text
+    if track == "incoming" then
+        -- 玩家自身闪避/未命中/吸收：使用清爽战术尖括弧 < 躲闪 >，无外框束缚且一眼区分于打怪数字
+        text = "< " .. label .. " >"
+    else
+        text = isHighAlert and (label .. "！") or label
+    end
     local finalScale = fontScale or (isHighAlert and 0.98 or 0.88)
-    local finalFlags = (track == "incoming" or isHighAlert) and "OUTLINE" or nil
 
     ns:AddMessage({
         track        = track or "outgoing",
@@ -253,8 +258,8 @@ local function EmitCombatWord(track, code, xOffset, fontScale, icon, extraOpts)
         color        = GetActionColor(code),
         icon         = icon,
         fontScale    = finalScale,
-        fontFlags    = finalFlags,
-        box          = true,
+        fontFlags    = "OUTLINE",
+        isWord       = true,
         isCrit       = false,
         duration     = isHighAlert and 1.55 or nil,
         plateUnit    = extraOpts and extraOpts.plateUnit or nil,
@@ -264,7 +269,7 @@ local function EmitCombatWord(track, code, xOffset, fontScale, icon, extraOpts)
     })
 end
 
-local function EmitAlertOnce(label, color, fontScale, useBox, xOffset)
+local function EmitAlertOnce(label, color, fontScale, _, xOffset)
     if not label then return end
     local now = GetTime()
     local key = "alerts:" .. label
@@ -277,8 +282,9 @@ local function EmitAlertOnce(label, color, fontScale, useBox, xOffset)
         track     = "alerts",
         text      = label,
         color     = color,
-        fontScale = fontScale or 1.15,
-        box       = (useBox ~= false),
+        fontScale = fontScale or 1.08,
+        fontFlags = "OUTLINE",
+        isWord    = true,
         xOffset   = xOffset or 0,
     })
 end
@@ -1294,11 +1300,11 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 -- 部分格挡/完全格挡：同时显示【格挡】和【实际伤害值】
                 -- 注：WoW Forever (16001) 受限 API 无法直接读取单次真实格挡抵消值，
                 -- 若玩家有非秘密值的面板格挡值（GetShieldBlock），附带显示供参考
-                local blockText = "格挡"
+                local blockText = "< 格挡 >"
                 if unitTarget == "player" and GetShieldBlock then
                     local ok, sb = pcall(GetShieldBlock)
                     if ok and sb and not ns:IsSecret(sb) and type(sb) == "number" and sb > 0 then
-                        blockText = string.format("格挡(%d)", math.floor(sb + 0.5))
+                        blockText = string.format("< 格挡 %d >", math.floor(sb + 0.5))
                     end
                 end
                 if ns.db.showMisses then
@@ -1308,7 +1314,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         color     = ns.Colors.block,
                         fontScale = 0.88,
                         fontFlags = "OUTLINE",
-                        box       = true,
+                        isWord    = true,
                         xOffset   = 0,
                     })
                 end

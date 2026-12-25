@@ -128,8 +128,8 @@ local function CheckPlayerProcAuras()
                         color     = ns.Colors.proc,
                         icon      = safeIcon,
                         isCrit    = true,
-                        box       = true,
-                        fontScale = 0.96,
+                        isWord    = true,
+                        fontScale = 0.90,
                     })
                     if ns.db.alert.procSound then
                         ns:PlayAlertSound("proc")
@@ -199,8 +199,8 @@ local function CheckCooldownsReady()
                 text      = info.name .. " 就绪！",
                 color     = ns.Colors.ready,
                 icon      = info.icon,
-                fontScale = 0.94,
-                box       = true,
+                fontScale = 0.90,
+                isWord    = true,
             })
         end
     end
@@ -233,8 +233,8 @@ local function CheckLossOfControl()
         color     = ns.Colors.cc,
         icon      = icon,
         isCrit    = true,
-        box       = true,
-        fontScale = 1.05,
+        isWord    = true,
+        fontScale = 0.96,
     })
 
     if ns.db.alert.ccSound then
@@ -260,8 +260,8 @@ local function CheckLowHealth()
             text      = string.format("血量过低！(%d%%)", math.floor(pct + 0.5)),
             color     = ns.Colors.lowHealth,
             isCrit    = true,
-            box       = true,
-            fontScale = 1.02,
+            isWord    = true,
+            fontScale = 0.94,
         })
         if ns.db.alert.lowHealthSound then
             ns:PlayAlertSound("lowHealth")
@@ -340,8 +340,8 @@ local function CheckTargetExecuteAndKill(onTargetChanged)
                     track     = "outgoing",
                     text      = "★ 击杀！",
                     color     = ns.Colors.kill,
-                    fontScale = 0.96,
-                    box       = true,
+                    fontScale = 0.92,
+                    isWord    = true,
                     xOffset   = 0,
                 })
             end
@@ -369,8 +369,8 @@ local function CheckTargetExecuteAndKill(onTargetChanged)
                 track     = "alerts",
                 text      = "★ 斩杀阶段！",
                 color     = ns.Colors.execute,
-                fontScale = 1.02,
-                box       = true,
+                fontScale = 0.96,
+                isWord    = true,
             })
         end
     end
@@ -428,7 +428,7 @@ local function EmitCombatSummary(elapsed, fromEncounter)
                 text         = title,
                 color        = displayColor,
                 fontScale    = displayScale,
-                box          = boss,
+                isWord       = true,
                 duration     = displayDuration,
                 scrollHeight = displayHeight,
             })
@@ -439,7 +439,7 @@ local function EmitCombatSummary(elapsed, fromEncounter)
                 text         = string.format("%s · 总伤 %s (%s/s)", title, tostring(fmtTotal), tostring(fmtDps)),
                 color        = displayColor,
                 fontScale    = displayScale,
-                box          = boss,
+                isWord       = true,
                 duration     = displayDuration,
                 scrollHeight = displayHeight,
             })
@@ -452,7 +452,7 @@ local function EmitCombatSummary(elapsed, fromEncounter)
         text         = title,
         color        = displayColor,
         fontScale    = displayScale,
-        box          = boss,
+        isWord       = true,
         duration     = displayDuration,
         scrollHeight = displayHeight,
     })
@@ -562,8 +562,8 @@ alertFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                     color     = ns.Colors.proc,
                     icon      = icon,
                     isCrit    = true,
-                    box       = true,
-                    fontScale = 0.96,
+                    isWord    = true,
+                    fontScale = 0.90,
                 })
                 if ns.db.alert.procSound then
                     ns:PlayAlertSound("proc")

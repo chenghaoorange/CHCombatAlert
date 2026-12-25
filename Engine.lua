@@ -196,7 +196,7 @@ function ns:AreTracksUnlocked()
     return isUnlocked
 end
 
--- 从对象池获取文字条目
+-- 从对象池获取文字条目（纯净无外框轻量 Frame，彻底告别矩形框包不住字/裁切穿模）
 local function AcquireItem(parentFrame)
     local item = table.remove(itemPool)
     if item then
@@ -205,17 +205,9 @@ local function AcquireItem(parentFrame)
         return item
     end
 
-    item = CreateFrame("Frame", nil, parentFrame or UIParent, "BackdropTemplate")
+    item = CreateFrame("Frame", nil, parentFrame or UIParent)
     item:SetFrameStrata("HIGH")
     item:SetSize(220, 48)
-    item:SetBackdrop({
-        bgFile   = "Interface\\Buttons\\WHITE8x8",
-        edgeFile = "Interface\\Buttons\\WHITE8x8",
-        edgeSize = 1,
-        insets   = { left = 1, right = 1, top = 1, bottom = 1 },
-    })
-    item:SetBackdropColor(0, 0, 0, 0)
-    item:SetBackdropBorderColor(0, 0, 0, 0)
 
     local iconBorder = item:CreateTexture(nil, "BORDER")
     iconBorder:SetColorTexture(0.05, 0.05, 0.08, 0.92)
@@ -238,12 +230,10 @@ local function ReleaseItem(item)
     item:Hide()
     item:ClearAllPoints()
     item:SetParent(UIParent)
-    item:SetBackdropColor(0, 0, 0, 0)
-    item:SetBackdropBorderColor(0, 0, 0, 0)
     item.icon:SetTexture(nil)
     item.text:SetText("")
     item.isSecret = false
-    item.hasBox = false
+    item.isWord = false
     item.fontFlags = nil
     item.lastFontSize = nil
     item.staticFont = false
@@ -342,10 +332,8 @@ local function LayoutItem(item, curFontSize)
 
     local anchor = "CENTER"
     local totalWidth = (hasIcon and (iconSize + ICON_GAP) or 0) + textWidth
-    local boxPadX = item.hasBox and 7 or 0
-    local boxPadY = item.hasBox and 2 or 0
-    local frameW = math.max(30, totalWidth + boxPadX * 2)
-    local frameH = math.max(18, curFontSize + boxPadY * 2)
+    local frameW = math.max(30, totalWidth + 4)
+    local frameH = math.max(18, curFontSize + 4)
     item.totalWidth = frameW
     item.visualHeight = frameH
     item:SetSize(frameW, frameH)
@@ -398,7 +386,7 @@ local function StepItemVisuals(item, progress, baseAlpha)
                 fontSize = item.baseFontSize * peak
             end
             -- 暴击入场前 18% 亮白高光脉冲平滑融回纯正属性原色，清透有打击感且无任何杂框
-            if not item.hasBox and item.baseR then
+            if item.baseR then
                 if progress < 0.18 then
                     local flash = (1.0 - progress / 0.18) * 0.42
                     local cr = item.baseR + (1.0 - item.baseR) * (0.12 + flash)
@@ -600,28 +588,43 @@ end
 
 animFrame:SetScript("OnUpdate", OnUpdate)
 
+-- 估算 UTF-8 字符串视觉等效半角字符数（1 个汉字约等于 1.85 个半角数字宽）
+local function EstimateVisualUnits(str)
+    if type(str) ~= "string" or str == "" then return 4 end
+    local ascii = 0
+    local nonAsciiBytes = 0
+    for i = 1, #str do
+        if str:byte(i) < 128 then
+            ascii = ascii + 1
+        else
+            nonAsciiBytes = nonAsciiBytes + 1
+        end
+    end
+    return ascii + (nonAsciiBytes / 3) * 1.85
+end
+
 -- 构造单 FontString 渲染文本（对 Secret Value 使用 SetFormattedText 原生组合前缀/后缀，零错位零报错）
 local function ApplyItemText(fontString, opts, isSecret)
     local prefix = (type(opts.prefix) == "string") and opts.prefix or ""
     local suffix = (type(opts.suffix) == "string") and opts.suffix or ""
-    if opts.isCrit and ns.db and ns.db.critMark and not opts.box then
+    if opts.isCrit and ns.db and ns.db.critMark and not opts.isWord then
         suffix = suffix .. "!"
     end
 
     if opts.format and opts.args then
         fontString:SetFormattedText(opts.format, unpack(opts.args))
-        return #prefix + #suffix + 4
+        return EstimateVisualUnits(opts.format) + 4
     elseif isSecret then
         if prefix ~= "" or suffix ~= "" then
             fontString:SetFormattedText(prefix .. "%s" .. suffix, opts.text)
         else
             fontString:SetText(opts.text)
         end
-        return #prefix + #suffix + 4
+        return EstimateVisualUnits(prefix) + EstimateVisualUnits(suffix) + 4.5
     else
         local full = prefix .. tostring(opts.text) .. suffix
         fontString:SetText(full)
-        return #full
+        return EstimateVisualUnits(full)
     end
 end
 
@@ -675,7 +678,7 @@ local function ComputeInitialTrajectory(trackKey, opts, motionMode, activeList, 
     local arcDir = 0
     local arcAmp = 0
 
-    if trackKey == "outgoing" and (opts.isMainTarget == false) and opts.plateUnit and (ns.db.plateAnchor ~= false) and not opts.box then
+    if trackKey == "outgoing" and (opts.isMainTarget == false) and opts.plateUnit and (ns.db.plateAnchor ~= false) and not opts.isWord then
         -- 仅【副目标 AoE】使用紧凑扇形（避免串到旁边另一只怪血条上）；主目标 100% 启用完整轨迹空间！
         local subLanes = { 0, -32, 32 }
         local lx = PickLeastCrowdedLane(subLanes, activeList, anchorFrame, true)
@@ -683,7 +686,7 @@ local function ComputeInitialTrajectory(trackKey, opts, motionMode, activeList, 
         startY = startY + math.random(0, 5)
         arcDir = (startX < 0) and -1 or ((startX > 0) and 1 or ((math.random(0, 1) == 0) and -1 or 1))
         arcAmp = math.random(6, 12)
-    elseif trackKey == "outgoing" and not opts.box then
+    elseif trackKey == "outgoing" and not opts.isWord then
         if motionMode == "split" then
             splitSideToggle = -splitSideToggle
             arcDir = splitSideToggle
@@ -730,7 +733,7 @@ local function ComputeInitialTrajectory(trackKey, opts, motionMode, activeList, 
                 arcAmp = opts.isCrit and 0 or math.random(0, 6)
             end
         end
-    elseif trackKey == "outgoing" and opts.box then
+    elseif trackKey == "outgoing" and opts.isWord then
         arcDir = (startX < 0) and -1 or ((startX > 0) and 1 or 0)
         arcAmp = (startX == 0) and 0 or 8
     elseif trackKey == "incoming" then
@@ -821,7 +824,8 @@ function ns:AddMessage(opts)
         ReleaseItem(oldest)
     end
 
-    local motionMode = (trackKey == "outgoing" and not opts.box) and (ns.db.motionStyle or "fountain") or "fountain"
+    local isWord = (opts.isWord == true) or (opts.box == true)
+    local motionMode = (trackKey == "outgoing" and not isWord) and (ns.db.motionStyle or "fountain") or "fountain"
     local critStyle = ns.db.critStyle or "sticky"
     local dirSign = (def.dir == "DOWN") and -1 or 1
 
@@ -835,14 +839,20 @@ function ns:AddMessage(opts)
         end
     end
 
-    local startX, startY, arcDir, arcAmp = ComputeInitialTrajectory(trackKey, opts, motionMode, list, plateFrame)
+    local trajOpts = opts
+    if isWord and not opts.isWord then
+        trajOpts = {}
+        for k, v in pairs(opts) do trajOpts[k] = v end
+        trajOpts.isWord = true
+    end
+    local startX, startY, arcDir, arcAmp = ComputeInitialTrajectory(trackKey, trajOpts, motionMode, list, plateFrame)
 
     -- 主次目标双维分层：去除主目标 1.18x 冗余图标膨胀；次目标缩小(0.72x/0.64x)+柔和半透明+轻快消散
     local densityScale = 1.0
     local densityDurMult = 1.0
     local iconBoost = 1.0
     local alphaMult = opts.alphaMult or 1.0
-    if trackKey == "outgoing" and not opts.box then
+    if trackKey == "outgoing" and not isWord then
         if opts.isMainTarget == false then
             local activeCount = #list
             if activeCount >= 6 then
@@ -896,16 +906,17 @@ function ns:AddMessage(opts)
     item.extraOffset = startY
     item.xOffset = startX
     item.isSecret = (opts.isSecret == true) or ns:IsSecret(opts.text)
+    item.isWord = isWord
     item.arcDir = arcDir
     item.arcAmp = arcAmp
     item.lastFontSize = item.baseFontSize
-    item.staticFont = (trackKey == "alerts" or trackKey == "gain" or opts.box == true) and not opts.isCrit
+    item.staticFont = (trackKey == "alerts" or trackKey == "gain" or isWord) and not item.isCrit
     item.flashDone = false
 
     local flags = opts.fontFlags
     if not flags then
-        if trackKey == "incoming" then
-            -- 玩家自身受击与防御/未命中特殊状态：统一精致 OUTLINE 细描边，清晰锐利且告别笨重粗黑边
+        if trackKey == "incoming" or trackKey == "cc" or trackKey == "alerts" or isWord then
+            -- 自身受击/闪避状态与顶部核心提醒：统一精致 OUTLINE 锐利描边，无外框依然刀锋般醒目清晰！
             flags = "OUTLINE"
         else
             flags = ns:GetFontFlags()
@@ -917,14 +928,14 @@ function ns:AddMessage(opts)
 
     local face = ns.db.fontFace or STANDARD_TEXT_FONT
     item.text:SetFont(face, item.baseFontSize, flags)
-    local estChars = ApplyItemText(item.text, opts, item.isSecret)
+    local estUnits = ApplyItemText(item.text, opts, item.isSecret)
 
     if trackKey == "incoming" then
         item.text:SetTextColor(r, g, b, a)
         item.text:SetShadowOffset(1.4, -1.4)
-        item.text:SetShadowColor(0.28, 0.00, 0.00, 0.95)
-    elseif item.isCrit and not opts.box then
-        -- 暴击：紧致深色混属性色微光投影（暗景有霓虹氛围，亮景刀锋般清晰不发糊！）+ 入场高光脉冲
+        item.text:SetShadowColor(0.24, 0.00, 0.00, 0.95)
+    elseif item.isCrit then
+        -- 暴击与高优触发：紧致深色混属性色微光投影 + 入场高光脉冲，无任何背景框
         local initR = r + (1.0 - r) * 0.45
         local initG = g + (1.0 - g) * 0.45
         local initB = b + (1.0 - b) * 0.45
@@ -937,15 +948,16 @@ function ns:AddMessage(opts)
         item.text:SetShadowColor(0, 0, 0, 0.94)
     end
 
-    -- 计算文字宽度（Secret Value 安全估算，非 Secret 精确读取）
+    -- 计算文字宽度（取 GetStringWidth 与 UTF-8 视觉宽度估算的安全较大值，彻底杜绝首帧未排版完导致宽度偏小）
+    local minEstW = item.baseFontSize * math.max(1.6, estUnits * 0.54)
     if item.isSecret or (opts.format ~= nil) then
-        item.textWidthBase = item.baseFontSize * math.max(1.8, estChars * 0.54)
+        item.textWidthBase = minEstW
     else
         local w = item.text:GetStringWidth()
         if w and not ns:IsSecret(w) and w > 0 then
-            item.textWidthBase = w
+            item.textWidthBase = math.max(w, minEstW * 0.85)
         else
-            item.textWidthBase = item.baseFontSize * 2.0
+            item.textWidthBase = minEstW
         end
     end
 
@@ -954,7 +966,6 @@ function ns:AddMessage(opts)
     if hasIcon then
         item.icon:SetTexture(opts.icon)
         item.icon:Show()
-        -- 暴击图标仅保留紧贴边缘的 1px 属性同色亮细边，不加任何外围半透明方框
         if item.isCrit then
             item.iconBorder:SetColorTexture(r, g, b, 1.00)
         else
@@ -964,20 +975,6 @@ function ns:AddMessage(opts)
     else
         item.icon:Hide()
         item.iconBorder:Hide()
-    end
-
-    item.hasBox = opts.box and true or false
-    if item.hasBox then
-        if trackKey == "incoming" then
-            item:SetBackdropColor(math.max(0.10, r * 0.14), g * 0.04, b * 0.05, 0.64)
-            item:SetBackdropBorderColor(r, g, b, 0.78)
-        else
-            item:SetBackdropColor(0.04, 0.04, 0.07, 0.62)
-            item:SetBackdropBorderColor(r, g, b, 0.76)
-        end
-    else
-        item:SetBackdropColor(0, 0, 0, 0)
-        item:SetBackdropBorderColor(0, 0, 0, 0)
     end
 
     local initLayoutSize = item.isCrit and (item.baseFontSize * item.critScale) or item.baseFontSize
@@ -1104,34 +1101,34 @@ function ns:AttachLivePreview(stageFrame)
             color = ns.Colors[s.colorKey or "physical"]
         end
 
-        local scaleMult = 0.82 -- 适配预览小窗比例
+        local scaleMult = 0.68 -- 适配 196x114 预览小窗比例，确保大字预设下也不被预览框切边
         if s.isAuto then scaleMult = scaleMult * 0.76 end
         if s.off then scaleMult = scaleMult * 0.74 end
 
         local item = AcquireItem(stageFrame)
         item.trackKey = "outgoing"
         item.elapsed = 0
-        item.duration = math.min(1.50, (ns.db.duration or 1.28) * (s.isCrit and critStyle == "sticky" and 1.15 or 0.95))
-        item.scrollHeight = 58
+        item.duration = math.min(1.50, (ns.db.duration or 1.38) * (s.isCrit and critStyle == "sticky" and 1.15 or 0.95))
+        item.scrollHeight = 46
         item.dirSign = 1
         item.align = "CENTER"
         item.isCrit = s.isCrit
-        item.critScale = ns.db.critScale or 1.45
+        item.critScale = math.min(1.48, ns.db.critScale or 1.50)
         item.critStyle = critStyle
         item.motionMode = motionMode
         item.iconBoost = s.off and 0.88 or (s.isAuto and 0.84 or 1.00)
         item.alphaMult = s.off and (ns.db.offTargetAlpha or 0.78) or 1.0
-        item.baseFontSize = math.max(13, (ns.db.fontSize or 27) * scaleMult)
+        item.baseFontSize = math.max(13, math.min(23, (ns.db.fontSize or 32) * scaleMult))
         item.isSecret = false
         item.lastFontSize = item.baseFontSize
         item.staticFont = false
         item.flashDone = false
 
         local sx, sy, adir, aamp = ComputeInitialTrajectory("outgoing", { isCrit = s.isCrit, isStream = s.isAuto }, motionMode, previewItems, nil)
-        item.xOffset = sx * 0.50
-        item.extraOffset = -22 + sy * 0.4
+        item.xOffset = sx * 0.36
+        item.extraOffset = -24 + sy * 0.35
         item.arcDir = adir
-        item.arcAmp = aamp * 0.48
+        item.arcAmp = aamp * 0.38
 
         local flags = ns:GetFontFlags()
         local face = ns.db.fontFace or STANDARD_TEXT_FONT
@@ -1286,8 +1283,8 @@ function ns:RunTestDemo()
             track     = "outgoing",
             text      = "躲闪",
             color     = ns.Colors.dodge,
-            fontScale = 0.92,
-            box       = true,
+            fontScale = 0.88,
+            isWord    = true,
             xOffset   = -88,
         })
     end)
@@ -1295,11 +1292,11 @@ function ns:RunTestDemo()
     C_Timer.After(0.68, function()
         ns:AddMessage({
             track     = "incoming",
-            text      = "未命中",
+            text      = "< 未命中 >",
             color     = ns.Colors.miss,
-            fontScale = 0.98,
-            box       = true,
-            xOffset   = -18,
+            fontScale = 0.88,
+            isWord    = true,
+            xOffset   = 0,
         })
     end)
 
@@ -1310,8 +1307,8 @@ function ns:RunTestDemo()
             color     = ns.Colors.proc,
             icon      = "Interface\\Icons\\Spell_Shadow_ManaBurn",
             isCrit    = true,
-            box       = true,
-            fontScale = 0.96,
+            isWord    = true,
+            fontScale = 0.92,
         })
     end)
 
