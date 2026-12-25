@@ -54,6 +54,7 @@ local SWING_MATCH_WINDOW = 1.40 -- 玩家平砍匹配窗口（秒，兼容熊形
 local DOT_ACTIVE_WINDOW  = 34.0 -- 活跃 DoT 槽位跟踪有效期（秒，完整覆盖痛苦灾祸/生命虹吸/腐蚀术等 24-30s 持续时间）
 local isChannelingDmg    = false -- 是否正在引导伤害技能（服务器 CHANNEL_START 确认，STOP 立即清零）
 local channelSpellId     = nil
+local lastSelfLeechHealTime = 0  -- 最近一次收到自身吸血回血（HEAL）的时间戳，用于精准锁定生命虹吸/吸取生命那一跳！
 local knownDotTargets    = {}   -- 按 UnitGUID 精确记录每只怪身上的【每技能独立跳字槽位】：{ expiresAt, dots = { [spellId] = slot } }
 local activeTargetDots   = {}   -- 当前目标（target / 对应 nameplate）的实时槽位表（有 GUID 时与 knownDotTargets[guid].dots 共享同一引用！）
 
@@ -498,6 +499,28 @@ local TWO_SEC_DOT_KEYWORDS = {
     "Agony", "Unstable Affliction", "Devouring Plague", "Rupture", "Garrote", "Deadly Poison", "Living Bomb", "Ignite",
 }
 
+-- 吸血双生型 DoT / 引导技能（每一跳伤害同时会在玩家自身触发一次 HEAL 事件！）
+local LEECH_DOT_KEYWORDS = {
+    "生命虹吸", "吸取生命", "噬灵瘟疫",
+    "Siphon Life", "Drain Life", "Devouring Plague",
+}
+
+-- 默认不暴击（或极低基数）的 DoT：当收到高额暴击（isCrit == true）且存在其他可暴击同系技能（如腐蚀术/折磨/无常）时，绝不张冠李戴贴给它！
+local NON_CRIT_DOT_KEYWORDS = {
+    "生命虹吸",
+    "Siphon Life",
+}
+
+local function IsPlayerMissingHealth()
+    if not UnitHealth or not UnitHealthMax then return nil end
+    local ok1, hp = pcall(UnitHealth, "player")
+    local ok2, maxHp = pcall(UnitHealthMax, "player")
+    if ok1 and ok2 and hp and maxHp and (not ns:IsSecret(hp)) and (not ns:IsSecret(maxHp)) and type(hp) == "number" and type(maxHp) == "number" and maxHp > 0 then
+        return hp < (maxHp - 5)
+    end
+    return nil
+end
+
 local function MatchKeywords(name, list)
     if not name or ns:IsSecret(name) or type(name) ~= "string" then return false end
     for _, kw in ipairs(list) do
@@ -703,26 +726,27 @@ local function RegisterDotOrChannelSlot(spellId, forceChannel)
     local validIcon = (icon and not ns:IsSecret(icon)) and icon or nil
     local isPureDot = (not isChannel) and MatchKeywords(name, PURE_DOT_KEYWORDS)
     local isPhysicalDot = MatchKeywords(name, PHYSICAL_DOT_KEYWORDS)
+    local isLeech = MatchKeywords(name, LEECH_DOT_KEYWORDS)
+    local unlikelyCrit = MatchKeywords(name, NON_CRIT_DOT_KEYWORDS)
     local dotSchool = isPhysicalDot and 1 or GuessSpellSchool(spellId)
     local hasteMult = GetPlayerHasteMult()
     local basePeriod = GetBaseTickPeriod(name, isChannel)
+    local truePeriod = math.max(0.30, basePeriod * hasteMult)
 
-    -- 每个技能槽位独立的冷却周期（预留约 28%~35% 容差，保证急速与网络抖动下 100% 不漏真跳，同时团本严格限频！）
+    -- 每个技能槽位独立的冷却周期（预留约 28%~34% 容差，保证急速与网络抖动下 100% 不漏真跳，同时团本严格限频！）
     local tickPeriod
     local firstDelay
     local duration
     if isChannel then
-        tickPeriod = math.max(0.22, basePeriod * hasteMult * 0.66)
+        tickPeriod = math.max(0.22, truePeriod * 0.66)
         firstDelay = 0.18
         duration   = 12.0
     else
-        tickPeriod = math.max(0.45, basePeriod * hasteMult * 0.72)
+        tickPeriod = math.max(0.45, truePeriod * 0.72)
         if isPureDot then
-            -- 纯 DoT 释放瞬间无直伤：如痛苦灾祸(2s*0.85*0.58≈0.98s)、腐蚀术(3s*0.85*0.58≈1.48s)
-            firstDelay = math.max(0.85, basePeriod * hasteMult * 0.58)
+            firstDelay = math.max(0.85, truePeriod * 0.58)
         else
-            -- 混合型 DoT（如献祭/月火）：直伤已进 PushDirectSpell，后续周期跳字在 ~1.2s 后就绪
-            firstDelay = math.max(1.10, basePeriod * hasteMult * 0.62)
+            firstDelay = math.max(1.10, truePeriod * 0.62)
         end
         duration = (name and not ns:IsSecret(name) and type(name) == "string" and (name:find("厄运", 1, true) or name:find("末日", 1, true) or name:find("Doom", 1, true))) and 65.0 or DOT_ACTIVE_WINDOW
     end
@@ -730,13 +754,15 @@ local function RegisterDotOrChannelSlot(spellId, forceChannel)
     local existing = dotsMap[spellId]
     if existing and now <= existing.expiresAt then
         -- 提前补 DoT（Pandemic 刷新）或 CHANNEL_START + SUCCEEDED 双事件同达：
-        -- 绝不把已就绪/即将就绪的 nextReadyAt 往后推迟，防止吞掉紧接着到来的那一跳！
-        existing.icon        = validIcon or existing.icon
-        existing.isChannel   = isChannel
-        existing.tickPeriod  = tickPeriod
-        existing.expiresAt   = now + duration
-        existing.school      = dotSchool or existing.school
-        existing.isPhysical  = isPhysicalDot
+        existing.icon         = validIcon or existing.icon
+        existing.isChannel    = isChannel
+        existing.truePeriod   = truePeriod
+        existing.tickPeriod   = tickPeriod
+        existing.expiresAt    = now + duration
+        existing.school       = dotSchool or existing.school
+        existing.isPhysical   = isPhysicalDot
+        existing.isLeech      = isLeech
+        existing.unlikelyCrit = unlikelyCrit
         if isChannel and (now - existing.appliedAt) < 0.25 then
             -- 同一次引导的 START 与 SUCCEEDED 同时触发，保持首次时间不动
         else
@@ -745,18 +771,23 @@ local function RegisterDotOrChannelSlot(spellId, forceChannel)
         end
     else
         dotsMap[spellId] = {
-            spellId     = spellId,
-            name        = (name and not ns:IsSecret(name)) and name or tostring(spellId),
-            icon        = validIcon,
-            school      = dotSchool,
-            isPhysical  = isPhysicalDot,
-            isChannel   = isChannel,
-            tickPeriod  = tickPeriod,
-            appliedAt   = now,
-            firstTickAt = now + firstDelay,
-            nextReadyAt = now + firstDelay,
-            lastShownAt = now - basePeriod,
-            expiresAt   = now + duration,
+            spellId        = spellId,
+            name           = (name and not ns:IsSecret(name)) and name or tostring(spellId),
+            icon           = validIcon,
+            school         = dotSchool,
+            isPhysical     = isPhysicalDot,
+            isChannel      = isChannel,
+            isLeech        = isLeech,
+            unlikelyCrit   = unlikelyCrit,
+            truePeriod     = truePeriod,
+            tickPeriod     = tickPeriod,
+            appliedAt      = now,
+            anchorAt       = now,
+            lastTrueTickAt = nil,
+            firstTickAt    = now + firstDelay,
+            nextReadyAt    = now + firstDelay,
+            lastShownAt    = now - basePeriod,
+            expiresAt      = now + duration,
         }
     end
 
@@ -819,7 +850,7 @@ local function IsSlotSchoolMatch(slot, damageType, isDmgTypeKnown, isPhysicalDmg
 end
 
 -- 只读检查某单位是否有任意与本次伤害系别匹配的【已就绪】DoT/引导槽位，以及总活跃槽位数
-local function InspectUnitDotSlots(unit, isSameAsTarget, damageType, isDmgTypeKnown, isPhysicalDmg, now)
+local function InspectUnitDotSlots(unit, isSameAsTarget, damageType, isDmgTypeKnown, isPhysicalDmg, isCrit, now)
     local dotsMap = GetUnitDotsMap(unit, isSameAsTarget, now)
     if not dotsMap then return false, false, 0 end
     local totalActive = 0
@@ -832,7 +863,9 @@ local function InspectUnitDotSlots(unit, isSameAsTarget, damageType, isDmgTypeKn
             totalActive = totalActive + 1
             if IsSlotSchoolMatch(slot, damageType, isDmgTypeKnown, isPhysicalDmg) then
                 anyCompatible = true
-                if now >= slot.firstTickAt and now >= slot.nextReadyAt then
+                -- 若本次是暴击（isCrit），对非虹吸的可暴击槽位放宽 0.30s 急速波动容差，防止真暴击因微提前被生命虹吸捡漏！
+                local critSlack = (isCrit and not slot.unlikelyCrit) and 0.30 or 0.0
+                if now >= slot.firstTickAt and (now + critSlack) >= slot.nextReadyAt then
                     anyReady = true
                 end
             end
@@ -841,24 +874,67 @@ local function InspectUnitDotSlots(unit, isSameAsTarget, damageType, isDmgTypeKn
     return anyReady, anyCompatible, totalActive
 end
 
--- 消费一个与本次伤害最匹配的【已就绪独立技能槽位】（防饿死公平调度：折磨与多 DoT 并存时一个不漏、各自显示真实图标！）
-local function ConsumeReadyDotSlot(unit, isSameAsTarget, damageType, isDmgTypeKnown, isPhysicalDmg, now)
+-- 消费一个与本次伤害最精准对号入座的【独立技能槽位】
+-- 融合：1. PLL 锁相环理论跳字相位匹配  2. 生命虹吸/吸取生命同帧回血双生联动  3. 暴击防误贴生命虹吸  4. 防饿死公平调度
+local function ConsumeReadyDotSlot(unit, isSameAsTarget, damageType, isDmgTypeKnown, isPhysicalDmg, isCrit, now)
     local dotsMap = GetUnitDotsMap(unit, isSameAsTarget, now)
     if not dotsMap then return nil end
 
+    local recentLeechHeal = ((now - lastSelfLeechHealTime) <= 0.10)
+    local missingHp = nil
     local bestSlot = nil
     local bestScore = -999
+
     for sid, slot in pairs(dotsMap) do
         if now > slot.expiresAt then
             dotsMap[sid] = nil
         elseif IsSlotSchoolMatch(slot, damageType, isDmgTypeKnown, isPhysicalDmg) then
-            if now >= slot.firstTickAt and now >= slot.nextReadyAt then
-                local overdueRatio = (now - slot.nextReadyAt) / math.max(0.25, slot.tickPeriod)
-                -- 普通 DoT（2~3s 才跳一次）赋予 +0.45 防饿死优先权重，确保读折磨时腐蚀术/痛苦灾祸/生命虹吸绝不被高频引导淹没；
-                -- 而折磨槽位未被消费时继续保持 Ready，紧接着下一跳立刻弹出折磨图标！
-                local starveBonus = (not slot.isChannel) and 0.45 or 0.0
-                local waitBonus = math.min(1.5, (now - (slot.lastShownAt or 0)) * 0.16)
-                local score = overdueRatio + starveBonus + waitBonus
+            local critSlack = (isCrit and not slot.unlikelyCrit) and 0.30 or 0.0
+            if now >= slot.firstTickAt and (now + critSlack) >= slot.nextReadyAt then
+                -- 1. PLL 锁相环精确相位分（离该技能真实物理跳字时刻 expectedAt 越严丝合缝，得分越高，最高 +2.5 分）
+                local tp = slot.truePeriod or 2.5
+                local expectedAt
+                if slot.lastTrueTickAt then
+                    local steps = math.max(1, math.floor((now - slot.lastTrueTickAt) / tp + 0.5))
+                    expectedAt = slot.lastTrueTickAt + steps * tp
+                else
+                    local anchor = slot.anchorAt or slot.appliedAt or now
+                    local steps = math.max(1, math.floor((now - anchor) / tp + 0.5))
+                    expectedAt = anchor + steps * tp
+                end
+                local phaseErr = math.abs(now - expectedAt)
+                local phaseScore = math.max(0, 2.5 - (phaseErr / math.max(0.30, tp * 0.50)) * 2.5)
+
+                -- 2. 吸血双生帧联动分（生命虹吸/吸取生命每一跳伤害伴随同帧自身 HEAL）
+                local leechScore = 0
+                if slot.isLeech then
+                    if recentLeechHeal then
+                        leechScore = 3.2
+                    else
+                        if missingHp == nil then missingHp = IsPlayerMissingHealth() end
+                        if missingHp == true then
+                            -- 玩家当前不满血却没有触发同帧回血，说明这一跳大概率不是生命虹吸！
+                            leechScore = -1.4
+                        end
+                    end
+                end
+
+                -- 3. 暴击防张冠李戴权重（杜绝腐蚀术/折磨的 355 暴击被误贴上生命虹吸图标！）
+                local critScore = 0
+                if isCrit then
+                    if slot.unlikelyCrit then
+                        critScore = -4.0
+                    else
+                        critScore = 1.2
+                    end
+                end
+
+                -- 4. 普通 DoT 防饿死权重 + 等待权重
+                local starveBonus = (not slot.isChannel) and 0.40 or 0.0
+                local overdueRatio = math.max(0, (now - slot.nextReadyAt)) / math.max(0.25, slot.tickPeriod)
+                local waitBonus = math.min(1.2, (now - (slot.lastShownAt or 0)) * 0.12)
+
+                local score = phaseScore + leechScore + critScore + starveBonus + overdueRatio * 0.5 + waitBonus
                 if score > bestScore then
                     bestScore = score
                     bestSlot = slot
@@ -869,7 +945,11 @@ local function ConsumeReadyDotSlot(unit, isSameAsTarget, damageType, isDmgTypeKn
 
     if bestSlot then
         bestSlot.lastShownAt = now
+        bestSlot.lastTrueTickAt = now
         bestSlot.nextReadyAt = now + bestSlot.tickPeriod
+        if bestSlot.isLeech and recentLeechHeal then
+            lastSelfLeechHealTime = 0 -- 消费本次双生回血信号
+        end
         return bestSlot
     end
     return nil
@@ -953,6 +1033,21 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         isCrit   = isCrit,
                     })
                 end
+            elseif (flag == "ABSORB" or flag == "RESIST") then
+                -- 修复完全吸收/完全抵抗时因 amount 为 Secret Value (0) 误打出红色 "-0" 的 Bug！
+                if ns.db.showMisses and not (flag == "ABSORB" and not ns.db.showAbsorbs) then
+                    EmitCombatWord("incoming", flag, GetIncomingActionOffset(flag), 0.98)
+                end
+                if (not isAmtSecret) and type(amount) == "number" and amount > 0 then
+                    ns:AddMessage({
+                        track    = "incoming",
+                        prefix   = "-",
+                        text     = ns:FormatNumber(amount),
+                        isSecret = false,
+                        color    = ns.Colors.incoming,
+                        isCrit   = isCrit,
+                    })
+                end
             elseif ShouldShowAmount(amount) then
                 ns:AddMessage({
                     track    = "incoming",
@@ -962,14 +1057,15 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     color    = ns.Colors.incoming,
                     isCrit   = isCrit,
                 })
-            elseif (flag == "ABSORB" or flag == "RESIST") and ns.db.showMisses then
-                if flag == "ABSORB" and not ns.db.showAbsorbs then return end
-                EmitCombatWord("incoming", flag, GetIncomingActionOffset(flag), 0.98)
             end
         elseif action == "HEAL" then
             if ShouldShowAmount(amount) then
                 local healIcon = "Interface\\Icons\\Spell_Nature_HealingTouch"
                 local now = GetTime()
+                -- 记录自身非直接施法的吸血回血时间戳，供同帧生命虹吸/吸取生命精准对号入座！
+                if not (lastHealSpellId and (now - lastHealSpellTime) <= 0.8) then
+                    lastSelfLeechHealTime = now
+                end
                 -- 1. 优先匹配刚刚直接施放的治疗技能（一次性消费，防止下一跳也套用同一个图标）
                 if lastHealSpellId and (now - lastHealSpellTime) <= 0.8 then
                     healIcon = ns:GetSpellIcon(lastHealSpellId) or healIcon
@@ -1045,7 +1141,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 -- 物理平砍仅能匹配物理伤害，且读条引导法术期间人物不可能平砍
                 local hasOwnSwing      = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW and (not isChannelingDmg) and (not isSpellDmg))
                 local hasOwnPet        = (ns.db.showPetDamage and lastPetSpellId and (now - lastPetSpellTime) <= SPELL_MATCH_WINDOW)
-                local hasReadyDotSlot, hasCompatibleDotSlot, totalActiveSlots = InspectUnitDotSlots(unitTarget, isSameTarget, damageType, isDmgTypeKnown, isPhysicalDmg, now)
+                local hasReadyDotSlot, hasCompatibleDotSlot, totalActiveSlots = InspectUnitDotSlots(unitTarget, isSameTarget, damageType, isDmgTypeKnown, isPhysicalDmg, isCrit, now)
 
                 local hasAnyCandidate = hasPendingDirect or hasOwnBurst or hasAoEPass or hasOwnSwing or hasOwnPet or hasReadyDotSlot
 
@@ -1093,7 +1189,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     -- 3. 每技能独立跳字槽位调度器（DoT + 读条引导技能如折磨）：
                     -- 每个技能拥有独立 nextReadyAt，并赋予普通 DoT 防饿死优先权重：
                     -- 读折磨时，折磨与腐蚀术/痛苦灾祸/生命虹吸/献祭各自独立跳出真实图标，既不互相覆盖，也不误吞同帧跳字，更不会在团本疯跳！
-                    local dotSlot = hasReadyDotSlot and ConsumeReadyDotSlot(unitTarget, isSameTarget, damageType, isDmgTypeKnown, isPhysicalDmg, now) or nil
+                    local dotSlot = hasReadyDotSlot and ConsumeReadyDotSlot(unitTarget, isSameTarget, damageType, isDmgTypeKnown, isPhysicalDmg, isCrit, now) or nil
                     if dotSlot then
                         icon = dotSlot.icon or icon
                         if dotSlot.isChannel then
