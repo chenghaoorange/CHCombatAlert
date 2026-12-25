@@ -78,6 +78,17 @@ local function SafeGetUnitName(unit)
     return nil
 end
 
+-- 安全布尔调用（防止 16001 客户端中 UnitCanAttack / UnitIsUnit 返回 secret boolean 导致静默报错中断）
+-- 必须定义在文件顶部，供 RecordDoTSpell 等函数安全调用！
+local function SafeUnitCheck(fn, ...)
+    if not fn then return nil end
+    local ok, res = pcall(fn, ...)
+    if not ok or ns:IsSecret(res) then
+        return nil
+    end
+    return res == true
+end
+
 -- 根据未命中/防御动作返回醒目配色
 local function GetActionColor(code)
     if code == "DODGE" or code == "EVADE" then return ns.Colors.dodge end
@@ -829,16 +840,6 @@ local function ShouldShowAmount(amount)
     if amount == nil then return false end
     if ns:IsSecret(amount) then return true end
     return type(amount) == "number" and amount > 0
-end
-
--- 安全布尔调用（防止 16001 客户端中 UnitCanAttack / UnitIsUnit 返回 secret boolean 导致静默报错中断）
-local function SafeUnitCheck(fn, ...)
-    if not fn then return nil end
-    local ok, res = pcall(fn, ...)
-    if not ok or ns:IsSecret(res) then
-        return nil
-    end
-    return res == true
 end
 
 -- 处理 UNIT_COMBAT 事件

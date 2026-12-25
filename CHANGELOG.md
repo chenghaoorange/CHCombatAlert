@@ -1,5 +1,12 @@
 # 更新日志 (Changelog)
 
+## v2.6.7 (2026-12-25)
+
+### 致命 Bug 根治：修复 `SafeUnitCheck` 作用域顺序导致 DoT 记录全部中断！
+- **根因（通过 `/chct debug` 实锤 `tDot=0 gDot=0` 定位）**：`local function SafeUnitCheck` 原先定义在 `CombatLog.lua` 第 835 行，而 `RecordDoTSpell` 在第 549 行就调用了它；在 Lua 5.1 中导致每次施放 DoT 都在该行抛出 `attempt to call global 'SafeUnitCheck' (a nil value)`，`activeTargetDots` 与 `knownDotTargets` 从未写入成功过！
+- **修复**：将 `local function SafeUnitCheck` 移至文件顶部（`SafeGetUnitName` 之后），所有 DoT 追踪（腐蚀术 / 痛苦灾祸 / 生命虹吸 / 献祭 / 暗言术：痛 / 月火等）与冷却追踪即刻 100% 恢复正常！
+- 同步 `Config.lua` 内 `ns.version` 为 `2.6.7`。
+
 ## v2.6.6 (2026-12-25)
 
 ### 远程弹道法术防误匹配修复
