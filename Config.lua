@@ -4,7 +4,7 @@
 
 local ADDON_NAME, ns = ...
 ns.addonName = ADDON_NAME
-ns.version = "2.8.5"
+ns.version = "2.8.6"
 ns.DB_VERSION = 22
 
 -- 默认颜色表（RGBA：经过明度与对比度精调的现代奇幻高辨识度色板，暗背景通透不闷、亮背景锐利不刺眼）
@@ -209,6 +209,7 @@ ns.Defaults = {
     outlineMode      = "NONE",     -- "OUTLINE" | "THICKOUTLINE" | "NONE"
     offTargetAlpha   = 0.78,       -- 副目标透明度（突出当前主目标）
     plateAnchor      = true,       -- 副目标 AoE 直接锚定到对应怪物姓名板上方
+    maxPopupPct      = 62,         -- 最高弹出位置上限（屏幕高度百分比 45%~85%，默认 62%，血条超过此高度时统一从该高度线向上弹出）
 
     showIcons        = true,
     showPetDamage    = true,

@@ -222,7 +222,7 @@ function ns:InitOptions()
     if panel then return end
 
     panel = CreateFrame("Frame", "CHCombatAlert_OptionsFrame", UIParent, "BackdropTemplate")
-    panel:SetSize(536, 592)
+    panel:SetSize(536, 638)
     panel:SetPoint("CENTER", UIParent, "CENTER", -180, 10)
     panel:SetFrameStrata("DIALOG")
     panel:SetClampedToScreen(true)
@@ -404,6 +404,11 @@ function ns:InitOptions()
 
     CreateSlider(p1, "滚动速度",   "scrollSpeed", 0.5, 2.0, 0.05, 8,   -404, 224, function(v) return string.format("%.2fx", v) end)
     CreateSlider(p1, "停留时长",   "duration",    0.8, 3.0, 0.05, 268, -404, 224, function(v) return string.format("%.2f 秒", v) end)
+
+    CreateSlider(p1, "最高弹出位置", "maxPopupPct",  45,  85,  1,    8,   -450, 224, function(v) return v .. "% 屏高" end, function()
+        if ns.UpdateCeilingPosition then ns:UpdateCeilingPosition() end
+    end)
+    CreateSlider(p1, "飘字上升高度", "scrollHeight", 90,  260, 4,    268, -450, 224, function(v) return v .. " px" end)
 
     -- ==================== 第 2 页：提醒功能 ====================
     local p2 = tabPages[2]

@@ -24,6 +24,10 @@ local trackDefMap = {}
 local activeItems = {}
 local itemPool = {}
 local isUnlocked = false
+local ceilingHolder   = nil -- 最高弹出位置全局基准锚点（血条高于上限时统一从此高度线向上弹出）
+local ceilingGuide    = nil -- 解锁轨道时显示的可拖动“最高弹出位置上限”标尺线
+local ceilingDragging = false
+local lastCeilingY    = nil
 
 local animFrame = CreateFrame("Frame", "CHCombatAlert_AnimFrame", UIParent)
 animFrame:Hide()
@@ -149,6 +153,114 @@ local function CreateTrackFrame(def)
     return frame
 end
 
+-- 创建“最高弹出位置上限”全局锚点与解锁可视化拖动标尺线
+local function EnsureCeilingFrames()
+    if not ceilingHolder then
+        ceilingHolder = CreateFrame("Frame", "CHCombatAlert_CeilingHolder", UIParent)
+        ceilingHolder:SetSize(2, 2)
+    end
+    if not ceilingGuide then
+        local g = CreateFrame("Frame", "CHCombatAlert_CeilingGuide", UIParent, "BackdropTemplate")
+        g:SetSize(440, 24)
+        g:SetFrameStrata("DIALOG")
+        g:SetClampedToScreen(true)
+        g:SetMovable(true)
+        g:EnableMouse(false)
+        g:EnableMouseWheel(false)
+        g:RegisterForDrag("LeftButton")
+        g:SetBackdrop({
+            bgFile   = "Interface\\Buttons\\WHITE8x8",
+            edgeFile = "Interface\\Buttons\\WHITE8x8",
+            edgeSize = 1,
+        })
+        g:SetBackdropColor(0.10, 0.08, 0.02, 0.86)
+        g:SetBackdropBorderColor(1.00, 0.78, 0.16, 0.95)
+
+        local leftLine = g:CreateTexture(nil, "ARTWORK")
+        leftLine:SetSize(130, 1)
+        leftLine:SetPoint("RIGHT", g, "LEFT", -4, 0)
+        leftLine:SetColorTexture(1.00, 0.78, 0.16, 0.75)
+
+        local rightLine = g:CreateTexture(nil, "ARTWORK")
+        rightLine:SetSize(130, 1)
+        rightLine:SetPoint("LEFT", g, "RIGHT", 4, 0)
+        rightLine:SetColorTexture(1.00, 0.78, 0.16, 0.75)
+
+        local txt = g:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        txt:SetPoint("CENTER", g, "CENTER", 0, 0)
+        txt:SetTextColor(1.00, 0.86, 0.28, 1)
+        g.label = txt
+
+        local function ApplyPct(pct)
+            pct = math.max(45, math.min(85, math.floor(pct + 0.5)))
+            if ns.db then ns.db.maxPopupPct = pct end
+            ns:UpdateCeilingPosition()
+            if ns.RefreshOptions then ns:RefreshOptions() end
+        end
+
+        g:SetScript("OnDragStart", function(self)
+            if not isUnlocked then return end
+            ceilingDragging = true
+            self:StartMoving()
+        end)
+        g:SetScript("OnDragStop", function(self)
+            self:StopMovingOrSizing()
+            ceilingDragging = false
+            local _, cy = self:GetCenter()
+            local uiH = (UIParent.GetHeight and UIParent:GetHeight()) or (UIParent.GetTop and UIParent:GetTop()) or 768
+            if cy and uiH and not ns:IsSecret(cy) and not ns:IsSecret(uiH) and uiH > 0 then
+                ApplyPct((cy / uiH) * 100)
+            else
+                ns:UpdateCeilingPosition()
+            end
+        end)
+        g:SetScript("OnMouseWheel", function(_, delta)
+            if not isUnlocked then return end
+            local cur = (ns.db and ns.db.maxPopupPct) or 62
+            ApplyPct(cur + ((delta > 0) and 1 or -1))
+        end)
+        g:SetScript("OnMouseUp", function(_, btn)
+            if not isUnlocked then return end
+            if btn == "RightButton" then
+                ApplyPct(62)
+                ns:Print("已将【最高弹出位置上限】重置为默认 62% 屏幕高度。")
+            end
+        end)
+        g:SetScript("OnEnter", function(self)
+            if not isUnlocked then return end
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            GameTooltip:SetText("最高弹出位置上限线", 1, 0.84, 0.18)
+            GameTooltip:AddLine("当高大怪物/BOSS 的血条接近屏幕顶端（超过此线高度）时，\n伤害数字将不再从血条上方飘出屏幕，而是固定从此高度线向上弹出！", 0.90, 0.90, 0.95, true)
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine("左键上下拖动：自由调节最高弹出高度 (45% ~ 85%)", 1, 0.92, 0.60)
+            GameTooltip:AddLine("鼠标滚轮：1% 精细微调高度", 1, 0.92, 0.60)
+            GameTooltip:AddLine("右键点击：恢复默认黄金高度 (62%)", 0.60, 0.95, 1.00)
+            GameTooltip:Show()
+        end)
+        g:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        g:Hide()
+        ceilingGuide = g
+    end
+end
+
+function ns:UpdateCeilingPosition()
+    EnsureCeilingFrames()
+    local pct = math.max(45, math.min(85, (ns.db and ns.db.maxPopupPct) or 62))
+    local uiH = (UIParent.GetHeight and UIParent:GetHeight()) or (UIParent.GetTop and UIParent:GetTop()) or 768
+    if ns:IsSecret(uiH) or type(uiH) ~= "number" or uiH <= 0 then uiH = 768 end
+    local yFromBottom = math.floor(uiH * (pct / 100.0) + 0.5)
+    if lastCeilingY ~= yFromBottom then
+        lastCeilingY = yFromBottom
+        ceilingHolder:ClearAllPoints()
+        ceilingHolder:SetPoint("CENTER", UIParent, "BOTTOM", 0, yFromBottom)
+    end
+    if ceilingGuide and not ceilingDragging then
+        ceilingGuide:ClearAllPoints()
+        ceilingGuide:SetPoint("CENTER", UIParent, "BOTTOM", 0, yFromBottom)
+        ceilingGuide.label:SetText(string.format("▼ 最高弹出位置上限 (%d%%) · 高于此线的血条将从此处弹出 ▼", pct))
+    end
+end
+
 function ns:InitTracks()
     for _, def in ipairs(ns.TrackDefs) do
         trackDefMap[def.key] = def
@@ -157,6 +269,7 @@ function ns:InitTracks()
             activeItems[def.key] = {}
         end
     end
+    EnsureCeilingFrames()
     ns:UpdateTrackPositions()
 end
 
@@ -171,6 +284,7 @@ function ns:UpdateTrackPositions()
             frame.coordText:SetText(string.format("X: %d  Y: %d", pos.x or 0, pos.y or 0))
         end
     end
+    ns:UpdateCeilingPosition()
 end
 
 function ns:SetTracksUnlocked(unlocked)
@@ -187,6 +301,13 @@ function ns:SetTracksUnlocked(unlocked)
             end
         end
     end
+    EnsureCeilingFrames()
+    ns:UpdateCeilingPosition()
+    if ceilingGuide then
+        ceilingGuide:EnableMouse(isUnlocked)
+        ceilingGuide:EnableMouseWheel(isUnlocked)
+        if isUnlocked then ceilingGuide:Show() else ceilingGuide:Hide() end
+    end
     if ns.OnLockStateChanged then
         ns:OnLockStateChanged(isUnlocked)
     end
@@ -196,18 +317,30 @@ function ns:AreTracksUnlocked()
     return isUnlocked
 end
 
--- 从对象池获取文字条目（纯净无外框轻量 Frame，彻底告别矩形框包不住字/裁切穿模）
+-- 从对象池获取文字条目（纯净无外框轻量 Frame + 配备 C++ 屏幕顶边净空钳制隐形基座 spawnBase）
 local function AcquireItem(parentFrame)
+    local actualParent = parentFrame or UIParent
+    local clampScreen = (actualParent == UIParent)
     local item = table.remove(itemPool)
     if item then
-        item:SetParent(parentFrame or UIParent)
+        item:SetParent(actualParent)
+        item:SetClampedToScreen(clampScreen)
         item:Show()
         return item
     end
 
-    item = CreateFrame("Frame", nil, parentFrame or UIParent)
+    item = CreateFrame("Frame", nil, actualParent)
     item:SetFrameStrata("HIGH")
     item:SetSize(220, 48)
+    item:SetClampedToScreen(clampScreen)
+
+    -- 隐形高净空钳制基座：高度设为屏幕顶部保留净空，开启 SetClampedToScreen(true)，
+    -- 即使姓名板坐标在受限战斗中为 Secret Value，C++ 渲染层也会自动将高于上限线的出生点压回最高弹出高度线！
+    local spawnBase = CreateFrame("Frame", nil, UIParent)
+    spawnBase:SetSize(16, 220)
+    spawnBase:SetClampedToScreen(true)
+    spawnBase:Hide()
+    item.spawnBase = spawnBase
 
     local iconBorder = item:CreateTexture(nil, "BORDER")
     iconBorder:SetColorTexture(0.05, 0.05, 0.08, 0.92)
@@ -230,6 +363,10 @@ local function ReleaseItem(item)
     item:Hide()
     item:ClearAllPoints()
     item:SetParent(UIParent)
+    if item.spawnBase then
+        item.spawnBase:Hide()
+        item.spawnBase:ClearAllPoints()
+    end
     item.icon:SetTexture(nil)
     item.text:SetText("")
     item.isSecret = false
@@ -238,6 +375,7 @@ local function ReleaseItem(item)
     item.lastFontSize = nil
     item.staticFont = false
     item.anchorFrame = nil
+    item.useSpawnBase = false
     item.anchorOffsetY = 0
     item.anchorTopFallback = false
     item.alphaMult = 1.0
@@ -447,6 +585,53 @@ local function GetVisualCenterX(align, curX, width)
     return curX
 end
 
+-- 统一换算姓名板在全屏物理空间中的归一化高度 (0.0 屏幕底 ~ 1.0 屏幕顶) 与相对于 UIParent 中心的水平偏移 relX
+-- 核心修复：NamePlate 父级为 WorldFrame (恒定 768p / scale=1.0)，而 UIParent 受系统 UI 缩放影响 (1080+ / scale=0.71)，
+-- 必须分别乘以各自的 GetEffectiveScale() 统一到物理像素再比较，彻底解决血条贴顶却无法触发上限保护的 Bug！
+local function GetPlateNormalizedPos(plateFrame)
+    if not (plateFrame and plateFrame.GetTop and UIParent and UIParent.GetTop) then
+        return nil, 0
+    end
+    local okU, uiTop = pcall(UIParent.GetTop, UIParent)
+    local okP, pTop  = pcall(plateFrame.GetTop, plateFrame)
+    if not (okU and okP and uiTop and pTop) then
+        return nil, 0
+    end
+    if ns:IsSecret(uiTop) or ns:IsSecret(pTop) or type(uiTop) ~= "number" or type(pTop) ~= "number" then
+        return nil, 0
+    end
+    local uiScale = 1.0
+    if UIParent.GetEffectiveScale then
+        local okUS, s = pcall(UIParent.GetEffectiveScale, UIParent)
+        if okUS and s and not ns:IsSecret(s) and type(s) == "number" and s > 0 then uiScale = s end
+    end
+    local pScale = 1.0
+    if plateFrame.GetEffectiveScale then
+        local okPS, s = pcall(plateFrame.GetEffectiveScale, plateFrame)
+        if okPS and s and not ns:IsSecret(s) and type(s) == "number" and s > 0 then pScale = s end
+    end
+
+    local screenPhysH = uiTop * uiScale
+    if screenPhysH <= 0 then return nil, 0 end
+    local normTop = (pTop * pScale) / screenPhysH
+
+    local relX = 0
+    if plateFrame.GetCenter then
+        local okPC, pCX = pcall(plateFrame.GetCenter, plateFrame)
+        if okPC and pCX and not ns:IsSecret(pCX) and type(pCX) == "number" then
+            local uiW = (UIParent.GetWidth and UIParent:GetWidth()) or 1365
+            if ns:IsSecret(uiW) or type(uiW) ~= "number" or uiW <= 0 then uiW = 1365 end
+            local plateUIX = (pCX * pScale) / uiScale
+            local halfW = uiW * 0.5
+            relX = plateUIX - halfW
+            local maxHalf = math.max(120, halfW - 135)
+            if relX > maxHalf then relX = maxHalf end
+            if relX < -maxHalf then relX = -maxHalf end
+        end
+    end
+    return normTop, relX
+end
+
 local function GetExtraLineGap()
     local gs = (ns.db and ns.db.globalScale) or 1.00
     local ls = (ns.db and ns.db.lineSpacing) or 43
@@ -479,13 +664,11 @@ local function OnUpdate(_, elapsed)
                     local curX, curY = EvalTrajectory(item, progress)
 
                     local targetHolder = item.anchorFrame or holder
-                    local anchorPoint = item.anchorFrame and "TOP" or "CENTER"
-                    if item.anchorTopFallback then
-                        targetHolder = UIParent
-                        anchorPoint = "TOP"
-                    elseif item.anchorFrame and item.anchorFrame.IsShown and not item.anchorFrame:IsShown() then
+                    local anchorPoint = (item.anchorFrame and item.anchorFrame ~= ceilingHolder) and "TOP" or "CENTER"
+                    if item.anchorFrame and item.anchorFrame ~= ceilingHolder and item.anchorFrame.IsShown and not item.anchorFrame:IsShown() then
                         targetHolder = holder
                         anchorPoint = "CENTER"
+                        item.useSpawnBase = false
                     end
 
                     local w = item.totalWidth or 76
@@ -553,27 +736,18 @@ local function OnUpdate(_, elapsed)
             end
         end
 
-        -- 第三阶段：统一提交最终像素锚点与屏幕顶边安全钳制
+        -- 第三阶段：统一提交最终像素锚点（支持最高弹出上限基座 ceilingHolder + C++ 顶边净空硬件钳制 spawnBase）
         for sIdx = 1, #frameStates do
             local st = frameStates[sIdx]
             local item = st.item
             pcall(function()
-                if item.anchorTopFallback then
+                if item.useSpawnBase and item.spawnBase and st.targetHolder and st.targetHolder ~= holder and st.targetHolder ~= ceilingHolder then
                     item:ClearAllPoints()
-                    item:SetPoint("TOP", UIParent, "TOP", st.curX, st.curY + (item.anchorOffsetY or -92))
+                    item:SetPoint(item.align, item.spawnBase, "BOTTOM", st.curX, st.curY)
                 elseif st.targetHolder then
                     local drawY = st.curY + (item.anchorOffsetY or 0)
-                    if UIParent.GetTop and st.targetHolder.GetTop then
-                        local okU, uiTop = pcall(UIParent.GetTop, UIParent)
-                        local okT, tRef = pcall(function()
-                            return (st.anchorPoint == "TOP") and st.targetHolder:GetTop() or select(2, st.targetHolder:GetCenter())
-                        end)
-                        if okU and okT and uiTop and tRef and not ns:IsSecret(uiTop) and not ns:IsSecret(tRef) then
-                            local maxDrawY = (uiTop - tRef) - 38
-                            if drawY > maxDrawY then
-                                drawY = maxDrawY
-                            end
-                        end
+                    if st.targetHolder == ceilingHolder and item.ceilingMaxRise and drawY > item.ceilingMaxRise then
+                        drawY = item.ceilingMaxRise
                     end
                     item:ClearAllPoints()
                     item:SetPoint(item.align, st.targetHolder, st.anchorPoint, st.curX, drawY)
@@ -831,6 +1005,12 @@ function ns:AddMessage(opts)
     local critStyle = ns.db.critStyle or "sticky"
     local dirSign = (def.dir == "DOWN") and -1 or 1
 
+    local gs = (ns.db and ns.db.globalScale) or 1.00
+    local effFontSize = (ns.GetEffectiveFontSize and ns:GetEffectiveFontSize()) or ((ns.db and ns.db.fontSize) or 36)
+    local motionScale = 0.35 + 0.65 * gs
+    local plateLiftScale = math.max(0.75, math.min(1.45, 0.50 + 0.50 * gs))
+    local plateLift = math.floor(((opts.isMainTarget == false) and 24 or 34) * plateLiftScale + 0.5)
+
     -- 只有在同一锚点空间（未单独挂到不同姓名板上）时做 2D 防碰撞推开，与 EvalTrajectory 完全一致
     local usePlate = (trackKey == "outgoing" and opts.plateUnit and (ns.db.plateAnchor ~= false) and C_NamePlate and C_NamePlate.GetNamePlateForUnit)
     local plateFrame = nil
@@ -841,11 +1021,40 @@ function ns:AddMessage(opts)
         end
     end
 
+    -- 【最高弹出位置判断】：
+    -- 1. 通过 GetEffectiveScale 精确归一化比较血条高度与设定的 maxPopupPct（默认 68% 屏幕高度）；
+    -- 2. 一旦敌对血条超过最高弹出位置（如高大 BOSS 血条贴近屏幕顶边），直接切换至设定的最高弹出高度线 ceilingHolder 向上弹出！
+    local uiH = (UIParent.GetHeight and UIParent:GetHeight()) or (UIParent.GetTop and UIParent:GetTop()) or 768
+    if ns:IsSecret(uiH) or type(uiH) ~= "number" or uiH <= 0 then uiH = 768 end
+    local maxPct = math.max(45, math.min(85, (ns.db and ns.db.maxPopupPct) or 62))
+    local maxNormY = maxPct / 100.0
+    local ceilingHeadroom = math.max(90, uiH * (1.0 - maxNormY))
+    local cappedToCeiling = false
+    local ceilingRelX = 0
+
+    if plateFrame then
+        EnsureCeilingFrames()
+        ns:UpdateCeilingPosition()
+        local normTop, relX = GetPlateNormalizedPos(plateFrame)
+        if normTop ~= nil then
+            local idealSpawnNorm = normTop + (plateLift / math.max(400, uiH))
+            if idealSpawnNorm > maxNormY then
+                cappedToCeiling = true
+                ceilingRelX = relX
+                plateFrame = ceilingHolder
+                plateLift = 0
+            end
+        end
+    end
+
     local trajOpts = opts
-    if isWord and not opts.isWord then
+    if (isWord and not opts.isWord) or cappedToCeiling then
         trajOpts = {}
         for k, v in pairs(opts) do trajOpts[k] = v end
-        trajOpts.isWord = true
+        if isWord then trajOpts.isWord = true end
+        if cappedToCeiling then
+            trajOpts.xOffset = (opts.xOffset or 0) + ceilingRelX
+        end
     end
     local startX, startY, arcDir, arcAmp = ComputeInitialTrajectory(trackKey, trajOpts, motionMode, list, plateFrame)
 
@@ -883,10 +1092,6 @@ function ns:AddMessage(opts)
         densityDurMult = densityDurMult * 1.22
     end
 
-    local gs = (ns.db and ns.db.globalScale) or 1.00
-    local effFontSize = (ns.GetEffectiveFontSize and ns:GetEffectiveFontSize()) or ((ns.db and ns.db.fontSize) or 36)
-    local motionScale = 0.35 + 0.65 * gs
-
     local item = AcquireItem(UIParent)
     item.trackKey = trackKey
     item.elapsed = 0
@@ -900,6 +1105,13 @@ function ns:AddMessage(opts)
         defaultScrollH = math.min(defaultScrollH, 104 * motionScale)
     end
     item.scrollHeight = opts.scrollHeight or defaultScrollH
+    if cappedToCeiling then
+        -- 触发最高弹出位置封顶时，上升高度自动适配上方剩余净空，确保连续多发级联推开也 100% 完整留在屏幕内！
+        item.scrollHeight = math.min(item.scrollHeight, math.max(78, ceilingHeadroom * 0.56))
+        item.ceilingMaxRise = math.max(60, ceilingHeadroom - 36)
+    else
+        item.ceilingMaxRise = nil
+    end
     item.dirSign = dirSign
     item.align = def.align or "CENTER"
     item.isCrit = opts.isCrit and true or false
@@ -996,47 +1208,24 @@ function ns:AddMessage(opts)
     ResolveAnchorCollisions(list, plateFrame, item.align, startX, startY, estPeakW, estPeakH, dirSign)
 
     item.anchorFrame = plateFrame
-    -- 主目标姓名板上方起始高度随整体缩放温和联动，越过血条上方的 Debuff 倒计时图标行
-    local plateLiftScale = math.max(0.75, math.min(1.45, 0.50 + 0.50 * gs))
-    item.anchorOffsetY = plateFrame and math.floor(((opts.isMainTarget == false) and 24 or 34) * plateLiftScale + 0.5) or 0
+    item.anchorOffsetY = (plateFrame and plateFrame ~= ceilingHolder) and plateLift or 0
     item.anchorTopFallback = false
+    item.useSpawnBase = false
 
-    -- 顶部边界智能保护：当怪物血条贴近屏幕最顶端（距顶边 < 145px）时，
-    -- 不再在血条上方弹出（避免飞出屏幕看不见），改为在屏幕顶端靠下一点的位置向下弹出！
-    if plateFrame and UIParent.GetTop and plateFrame.GetTop then
-        local okU, uiTop = pcall(UIParent.GetTop, UIParent)
-        local okP, pTop = pcall(plateFrame.GetTop, plateFrame)
-        if okU and okP and uiTop and pTop and not ns:IsSecret(uiTop) and not ns:IsSecret(pTop) then
-            if pTop > (uiTop - 145) then
-                local okCX, uiCX = pcall(UIParent.GetCenter, UIParent)
-                local okPX, pCX = pcall(plateFrame.GetCenter, plateFrame)
-                local relX = 0
-                if okCX and okPX and uiCX and pCX and not ns:IsSecret(uiCX) and not ns:IsSecret(pCX) then
-                    relX = pCX - uiCX
-                end
-                local maxHalfW = ((UIParent:GetWidth() or 1280) * 0.5) - 100
-                if relX > maxHalfW then relX = maxHalfW end
-                if relX < -maxHalfW then relX = -maxHalfW end
-
-                item.anchorFrame = nil
-                item.anchorTopFallback = true
-                item.xOffset = relX + math.random(-18, 18)
-                item.extraOffset = 0
-                item.anchorOffsetY = -92
-                item.dirSign = -1 -- 改为从顶端靠下向视角内侧轻盈浮出
-                item.scrollHeight = math.min(item.scrollHeight, 95)
-
-                startX = item.xOffset
-                startY = item.extraOffset
-            end
-        end
-    end
-
-    if item.anchorTopFallback then
-        item:SetPoint("TOP", UIParent, "TOP", startX, startY + item.anchorOffsetY)
+    if plateFrame and plateFrame ~= ceilingHolder and item.spawnBase then
+        -- C++ 原生顶边净空硬件双保险：
+        -- 将隐形 spawnBase 的高度设为屏幕顶部保留高度 (1 - maxNormY) * uiH 并开启 SetClampedToScreen(true)，
+        -- 即使战斗中姓名板坐标为 Secret Value 或镜头中途下压导致血条冲顶，C++ 布局引擎也会自动将出生点钉死在最高弹出高度线！
+        local headroomH = math.max(80, math.floor(uiH * (1.0 - maxNormY) + 0.5))
+        item.spawnBase:SetSize(16, headroomH)
+        item.spawnBase:ClearAllPoints()
+        item.spawnBase:SetPoint("BOTTOM", plateFrame, "TOP", 0, plateLift)
+        item.spawnBase:Show()
+        item.useSpawnBase = true
+        item:SetPoint(item.align, item.spawnBase, "BOTTOM", startX, startY)
     else
         local anchorTarget = plateFrame or track.holder
-        local anchorPoint = plateFrame and "TOP" or "CENTER"
+        local anchorPoint = (plateFrame and plateFrame ~= ceilingHolder) and "TOP" or "CENTER"
         item:SetPoint(item.align, anchorTarget, anchorPoint, startX, startY + item.anchorOffsetY)
     end
     item:SetAlpha(alphaMult)
