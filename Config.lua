@@ -4,8 +4,8 @@
 
 local ADDON_NAME, ns = ...
 ns.addonName = ADDON_NAME
-ns.version = "2.8.6"
-ns.DB_VERSION = 22
+ns.version = "2.8.7"
+ns.DB_VERSION = 23
 
 -- 默认颜色表（RGBA：经过明度与对比度精调的现代奇幻高辨识度色板，暗背景通透不闷、亮背景锐利不刺眼）
 ns.Colors = {
@@ -135,7 +135,7 @@ ns.Presets = {
             lineSpacing  = 36,
             scrollSpeed  = 1.00,
             duration     = 1.28,
-            scrollHeight = 156,
+            scrollHeight = 114,
             maxLines     = 9,
             tracks = {
                 outgoing = { x =    0, y = 140 },
@@ -157,7 +157,7 @@ ns.Presets = {
             lineSpacing  = 43,
             scrollSpeed  = 0.96,
             duration     = 1.38,
-            scrollHeight = 178,
+            scrollHeight = 126,
             maxLines     = 8,
             tracks = {
                 outgoing = { x =    0, y = 155 },
@@ -179,7 +179,7 @@ ns.Presets = {
             lineSpacing  = 50,
             scrollSpeed  = 0.94,
             duration     = 1.46,
-            scrollHeight = 198,
+            scrollHeight = 138,
             maxLines     = 8,
             tracks = {
                 outgoing = { x =    0, y = 165 },
@@ -229,7 +229,7 @@ ns.Defaults = {
     lineSpacing      = 43,
     scrollSpeed      = 0.96,
     duration         = 1.38,
-    scrollHeight     = 178,
+    scrollHeight     = 126,
     maxLines         = 8,
 
     -- 提醒功能（v2.5 新增被动 Buff 触发、斩杀阶段、目标击杀、DPS 战报）
@@ -382,6 +382,18 @@ function ns:InitDB()
                 end
                 if ns.db.tracks.cc and (ns.db.tracks.cc.y or 0) >= 250 and (ns.db.tracks.cc.y or 0) <= 300 then
                     ns.db.tracks.cc.y = 314
+                end
+            end
+        end
+        if prevVersion < 23 then
+            -- v2.8.7：收紧过远的飘字上升高度（保留用户已自定义的字号、整体缩放、最高上限与轨道位置）
+            if (ns.db.scrollHeight or 0) > 142 then
+                if ns.db.preset == "compact" then
+                    ns.db.scrollHeight = 114
+                elseif ns.db.preset == "large" then
+                    ns.db.scrollHeight = 138
+                else
+                    ns.db.scrollHeight = 126
                 end
             end
         end

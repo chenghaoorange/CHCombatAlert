@@ -13,9 +13,9 @@ local Engine = {}
 ns.Engine = Engine
 
 local ICON_GAP = 5
-local OUTGOING_LANES = { 0, -55, 55, -110, 110 }
-local CRIT_LANES     = { 0, -56, 56 }
-local STREAM_LANES   = { -112, -39, 39, 112 }
+local OUTGOING_LANES = { 0, -42, 42, -82, 82 }
+local CRIT_LANES     = { 0, -42, 42 }
+local STREAM_LANES   = { -82, -29, 29, 82 }
 local streamSeedIdx  = 0
 local splitSideToggle = 1
 
@@ -725,9 +725,13 @@ local function OnUpdate(_, elapsed)
                                 local spanY = (hi.curY - lo.curY) * dir
                                 if spanY > -minGapY and spanY < minGapY then
                                     local push = (minGapY - spanY) * dir
+                                    local curExtra = hi.item.extraOffset or 0
+                                    local maxExtra = math.max(56, (hi.item.scrollHeight or 126) * 0.72)
                                     hi.curY = hi.curY + push
-                                    -- 将推开位移记忆进 extraOffset，保证后续帧平滑延续不回弹抖动
-                                    hi.item.extraOffset = hi.item.extraOffset + push * 0.90
+                                    -- 将推开位移记忆进 extraOffset，保证后续帧平滑延续不回弹抖动，同时封顶防止无限顶上天际
+                                    if math.abs(curExtra + push * 0.85) <= maxExtra then
+                                        hi.item.extraOffset = curExtra + push * 0.85
+                                    end
                                 end
                             end
                         end
@@ -803,12 +807,12 @@ local function ApplyItemText(fontString, opts, isSecret)
     end
 end
 
--- 智能最少占用通道挑选器：按当前等效字号（含整体大小缩放 globalScale）自适应伸缩通道宽度！
+-- 智能最少占用通道挑选器：按当前等效字号温和伸缩通道宽度，确保大字号下也紧密聚拢在目标上方不飞远！
 local function PickLeastCrowdedLane(laneList, activeList, anchorFrame, preferOrder)
     local effFont = (ns.GetEffectiveFontSize and ns:GetEffectiveFontSize()) or ((ns.db and ns.db.fontSize) or 36)
-    local laneScale = math.max(0.55, math.min(2.15, effFont / 32))
-    local crowdSpanX = 76 * laneScale
-    local crowdSpanY = 102 * laneScale
+    local laneScale = math.max(0.65, math.min(1.16, effFont / 34))
+    local crowdSpanX = 62 * laneScale
+    local crowdSpanY = 82 * laneScale
     local bestLane = laneList[1] * laneScale
     local bestPenalty = 1e9
     local n = #laneList
@@ -856,35 +860,35 @@ local function ComputeInitialTrajectory(trackKey, opts, motionMode, activeList, 
 
     if trackKey == "outgoing" and (opts.isMainTarget == false) and opts.plateUnit and (ns.db.plateAnchor ~= false) and not opts.isWord then
         -- 仅【副目标 AoE】使用紧凑扇形（避免串到旁边另一只怪血条上）；主目标 100% 启用完整轨迹空间！
-        local subLanes = { 0, -32, 32 }
+        local subLanes = { 0, -24, 24 }
         local lx = PickLeastCrowdedLane(subLanes, activeList, anchorFrame, true)
         startX = lx + math.random(-2, 2)
-        startY = startY + math.random(0, 5)
+        startY = startY + math.random(0, 4)
         arcDir = (startX < 0) and -1 or ((startX > 0) and 1 or ((math.random(0, 1) == 0) and -1 or 1))
-        arcAmp = math.random(6, 12)
+        arcAmp = math.random(3, 7)
     elseif trackKey == "outgoing" and not opts.isWord then
         if motionMode == "split" then
             splitSideToggle = -splitSideToggle
             arcDir = splitSideToggle
-            startX = startX + arcDir * (opts.isCrit and 28 or math.random(40, 58))
-            startY = startY + (opts.isCrit and 10 or math.random(-2, 6))
-            arcAmp = opts.isCrit and 34 or math.random(26, 42)
+            startX = startX + arcDir * (opts.isCrit and 20 or math.random(28, 42))
+            startY = startY + (opts.isCrit and 6 or math.random(0, 4))
+            arcAmp = opts.isCrit and 18 or math.random(14, 24)
         elseif motionMode == "burst" then
             local pool = opts.isCrit and CRIT_LANES or OUTGOING_LANES
             local baseSlotX = PickLeastCrowdedLane(pool, activeList, anchorFrame, opts.isCrit)
-            startX = startX + baseSlotX * 0.72 + math.random(-3, 3)
-            startY = startY + (opts.isCrit and 10 or math.random(-2, 6))
+            startX = startX + baseSlotX * 0.65 + math.random(-2, 2)
+            startY = startY + (opts.isCrit and 6 or math.random(0, 4))
             arcDir = (baseSlotX < 0) and -1 or ((baseSlotX > 0) and 1 or ((math.random(0, 1) == 0) and -1 or 1))
-            arcAmp = opts.isCrit and math.random(34, 48) or math.random(26, 44)
+            arcAmp = opts.isCrit and math.random(18, 28) or math.random(14, 24)
         elseif motionMode == "classic" then
-            local classicLanes = { 0, -34, 34 }
+            local classicLanes = { 0, -26, 26 }
             startX = startX + PickLeastCrowdedLane(classicLanes, activeList, anchorFrame, true) + math.random(-2, 2)
-            startY = startY + (opts.isCrit and 8 or 0)
+            startY = startY + (opts.isCrit and 6 or 0)
             arcDir = (startX < 0) and -1 or 1
-            arcAmp = math.random(2, 6)
+            arcAmp = math.random(1, 4)
         else
-            -- fountain 默认黄金 5 通道智能分流：
-            -- 暴击与直伤优先占领中央高光主轴 (0, ±48)；DoT/引导/平砍分流至四翼宽间距通道 (-96, -34, +34, +96)，横向天然零交叉！
+            -- fountain 默认紧凑五通道智能分流：
+            -- 暴击与直伤紧贴血条正上方 C 位 (0, ±36)；DoT/引导/平砍分流至四翼 (-66, -24, +24, +66) 并配轻盈微弧，既不重叠又绝不飘远！
             local pool
             local preferCenter = false
             if opts.isCrit then
@@ -899,14 +903,14 @@ local function ComputeInitialTrajectory(trackKey, opts, motionMode, activeList, 
             end
             local baseSlotX = PickLeastCrowdedLane(pool, activeList, anchorFrame, preferCenter)
             startX = startX + baseSlotX + math.random(-2, 2)
-            startY = startY + (opts.isCrit and 10 or math.random(0, 4))
+            startY = startY + (opts.isCrit and 6 or math.random(0, 3))
             arcDir = (baseSlotX < 0) and -1 or ((baseSlotX > 0) and 1 or 0)
-            if math.abs(baseSlotX) >= 80 then
-                arcAmp = math.random(10, 16)
-            elseif math.abs(baseSlotX) >= 30 then
-                arcAmp = math.random(7, 13)
+            if math.abs(baseSlotX) >= 56 then
+                arcAmp = math.random(4, 8)
+            elseif math.abs(baseSlotX) >= 20 then
+                arcAmp = math.random(2, 6)
             else
-                arcAmp = opts.isCrit and 0 or math.random(0, 6)
+                arcAmp = opts.isCrit and 0 or math.random(0, 3)
             end
         end
     elseif trackKey == "outgoing" and opts.isWord then
@@ -1007,9 +1011,9 @@ function ns:AddMessage(opts)
 
     local gs = (ns.db and ns.db.globalScale) or 1.00
     local effFontSize = (ns.GetEffectiveFontSize and ns:GetEffectiveFontSize()) or ((ns.db and ns.db.fontSize) or 36)
-    local motionScale = 0.35 + 0.65 * gs
-    local plateLiftScale = math.max(0.75, math.min(1.45, 0.50 + 0.50 * gs))
-    local plateLift = math.floor(((opts.isMainTarget == false) and 24 or 34) * plateLiftScale + 0.5)
+    local motionScale = 0.50 + 0.50 * gs
+    local plateLiftScale = math.max(0.80, math.min(1.22, 0.65 + 0.35 * gs))
+    local plateLift = math.floor(((opts.isMainTarget == false) and 18 or 24) * plateLiftScale + 0.5)
 
     -- 只有在同一锚点空间（未单独挂到不同姓名板上）时做 2D 防碰撞推开，与 EvalTrajectory 完全一致
     local usePlate = (trackKey == "outgoing" and opts.plateUnit and (ns.db.plateAnchor ~= false) and C_NamePlate and C_NamePlate.GetNamePlateForUnit)
@@ -1096,7 +1100,7 @@ function ns:AddMessage(opts)
     item.trackKey = trackKey
     item.elapsed = 0
     item.duration = opts.duration or ((ns.db.duration or 1.38) * densityDurMult)
-    local defaultScrollH = (ns.db.scrollHeight or 178) * motionScale
+    local defaultScrollH = (ns.db.scrollHeight or 126) * motionScale
     if trackKey == "alerts" then
         defaultScrollH = 44 * motionScale
     elseif trackKey == "cc" then
@@ -1107,8 +1111,8 @@ function ns:AddMessage(opts)
     item.scrollHeight = opts.scrollHeight or defaultScrollH
     if cappedToCeiling then
         -- 触发最高弹出位置封顶时，上升高度自动适配上方剩余净空，确保连续多发级联推开也 100% 完整留在屏幕内！
-        item.scrollHeight = math.min(item.scrollHeight, math.max(78, ceilingHeadroom * 0.56))
-        item.ceilingMaxRise = math.max(60, ceilingHeadroom - 36)
+        item.scrollHeight = math.min(item.scrollHeight, math.max(72, ceilingHeadroom * 0.44))
+        item.ceilingMaxRise = math.max(96, ceilingHeadroom - 12)
     else
         item.ceilingMaxRise = nil
     end

@@ -590,11 +590,12 @@ end
 -- 分句级法术说明语义分析器（永久缓存）：
 -- 自动识破一切“提高法术伤害/降低受到的伤害/吸收伤害/受到伤害可能打断/反伤光环/坐骑/饰品/无伤诅咒”，
 -- 同时精准识别主动直伤、混合直伤+DoT 与纯周期 DoT！
-local function InspectSpellDamageProfile(spellId)
+local function InspectSpellDamageProfile(spellId, isPetSpell)
     if not spellId or ns:IsSecret(spellId) then
         return { hasDamage = false, isPeriodic = false, isPureDot = false }
     end
-    local cached = spellProfileCache[spellId]
+    local cacheKey = isPetSpell and ("pet:" .. tostring(spellId)) or spellId
+    local cached = spellProfileCache[cacheKey]
     if cached then
         return cached
     end
@@ -607,19 +608,51 @@ local function InspectSpellDamageProfile(spellId)
     -- 1. 命中无伤害黑名单或纯友善/被动法术 -> 直接永久缓存为无伤害！
     if IsNonDamageByKeyword(name) or IsHelpfulOrPassiveOnly(spellId, name) then
         local prof = { hasDamage = false, isPeriodic = false, isPureDot = false }
-        spellProfileCache[spellId] = prof
+        spellProfileCache[cacheKey] = prof
         return prof
     end
 
-    local isWeaponShoot = false
+    -- 2. 【核心防误杀铁律】玩家已知真伤害 DoT / 引导技能（且未命中无伤害黑名单）100% 优先放行！
+    -- 注意：宠物技能不套用玩家引导白名单，避免蓝胖子 0 伤害嘲讽“折磨”与玩家术士引导“折磨”重名混淆！
+    local isKnownChannel = (not isPetSpell) and IsChannelSpellName(name)
+    local isKnownDot     = (not isPetSpell) and IsDoTOrChannelSpell(spellId)
+    local isWeaponShoot  = false
     for _, kw in ipairs(WEAPON_SHOOT_KEYWORDS) do
         if name == kw then
             isWeaponShoot = true
             break
         end
     end
+    if isKnownChannel or isKnownDot then
+        local isKnownPure = (not isKnownChannel) and (name:find("腐蚀", 1, true) or name:find("痛苦", 1, true)
+            or name:find("痛楚", 1, true) or name:find("灾祸", 1, true) or name:find("虹吸", 1, true)
+            or name:find("无常", 1, true) or name:find("厄运", 1, true) or name:find("末日", 1, true)
+            or name:find("暗言术", 1, true) or name:find("吸血鬼之触", 1, true) or name:find("噬灵瘟疫", 1, true)
+            or name:find("虫群", 1, true) or name:find("割裂", 1, true) or name:find("绞喉", 1, true)
+            or name:find("撕裂", 1, true) or name:find("毒蛇钉刺", 1, true) or name:find("黑箭", 1, true)
+            or name:find("活体炸弹", 1, true) or name:find("冰霜疫病", 1, true) or name:find("血之疫病", 1, true)
+            or name:find("Corruption", 1, true) or name:find("Agony", 1, true) or name:find("Bane", 1, true)
+            or name:find("Siphon", 1, true) or name:find("Unstable Affliction", 1, true)
+            or name:find("Shadow Word: Pain", 1, true) or name:find("Vampiric Touch", 1, true)
+            or name:find("Devouring Plague", 1, true) or name:find("Insect Swarm", 1, true)
+            or name:find("Rupture", 1, true) or name:find("Garrote", 1, true) or name:find("Rend", 1, true)
+            or name:find("Serpent Sting", 1, true) or name:find("Black Arrow", 1, true))
+        local isHybrid = name:find("献祭", 1, true) or name:find("月火", 1, true) or name:find("阳炎", 1, true)
+            or name:find("烈焰震击", 1, true) or name:find("神圣之火", 1, true) or name:find("斜掠", 1, true)
+            or name:find("痛击", 1, true) or name:find("割伤", 1, true) or name:find("爆炸射击", 1, true)
+            or name:find("炎爆术", 1, true) or name:find("霜火之箭", 1, true)
+            or name:find("Immolate", 1, true) or name:find("Moonfire", 1, true) or name:find("Sunfire", 1, true)
+            or name:find("Flame Shock", 1, true) or name:find("Holy Fire", 1, true) or name:find("Rake", 1, true)
+        local prof = {
+            hasDamage  = true,
+            isPeriodic = true,
+            isPureDot  = (not isKnownChannel) and (not isHybrid) and (isKnownPure and true or false),
+        }
+        spellProfileCache[cacheKey] = prof
+        return prof
+    end
 
-    -- 2. 读取技能说明文本进行分句级主动施害检验（注意：Lua 5.1 字符类 [^...] 按单字节工作，必须先用完整 3 字节 gsub 归一化为 \n 再切分！）
+    -- 3. 未知技能：读取技能说明文本进行分句级主动施害检验（过滤无伤害诅咒、饰品、坐骑、符文、咆哮等）
     local rawDesc = ReadSpellDescriptionText(spellId)
     if rawDesc then
         local clean = rawDesc:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
@@ -684,21 +717,21 @@ local function InspectSpellDamageProfile(spellId)
             isPeriodic = (periodicClauses > 0),
             isPureDot  = (periodicClauses > 0 and directClauses == 0),
         }
-        spellProfileCache[spellId] = prof
+        spellProfileCache[cacheKey] = prof
         return prof
     end
 
     -- 3. 若说明文本暂未加载完成，不写死缓存，仅凭关键字与友善检查安全判定
     return {
         hasDamage  = true,
-        isPeriodic = IsDoTOrChannelSpell(spellId),
+        isPeriodic = isKnownDot,
         isPureDot  = false,
     }
 end
 
-local function IsNonDamageSpell(spellId)
+local function IsNonDamageSpell(spellId, isPetSpell)
     if not spellId or ns:IsSecret(spellId) then return true end
-    local prof = InspectSpellDamageProfile(spellId)
+    local prof = InspectSpellDamageProfile(spellId, isPetSpell)
     return not prof.hasDamage
 end
 
@@ -1833,7 +1866,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                     ns:TrackSpellCooldown(spellId)
                 end
             elseif unit == "pet" then
-                if not IsNonDamageSpell(spellId) then
+                if not IsNonDamageSpell(spellId, true) then
                     lastPetSpellId = spellId
                     lastPetSpellTime = GetTime()
                 end
