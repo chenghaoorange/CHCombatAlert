@@ -4,8 +4,8 @@
 
 local ADDON_NAME, ns = ...
 ns.addonName = ADDON_NAME
-ns.version = "2.7.2"
-ns.DB_VERSION = 17
+ns.version = "2.7.3"
+ns.DB_VERSION = 18
 
 -- 默认颜色表（RGBA）
 ns.Colors = {
@@ -130,7 +130,7 @@ ns.Presets = {
         desc = "字号适中、节奏轻快，适合小屏幕或高密度团战",
         settings = {
             fontSize     = 28,
-            critScale    = 1.32,
+            critScale    = 1.45,
             iconScale    = 1.00,
             lineSpacing  = 32,
             scrollSpeed  = 1.00,
@@ -152,7 +152,7 @@ ns.Presets = {
         desc = "近战远程兼顾，字体图标清晰饱满，主次分明",
         settings = {
             fontSize     = 36,
-            critScale    = 1.42,
+            critScale    = 1.60,
             iconScale    = 1.08,
             lineSpacing  = 42,
             scrollSpeed  = 0.98,
@@ -174,7 +174,7 @@ ns.Presets = {
         desc = "字号更大、暴击弹出更醒目，远程团战视觉冲击力强",
         settings = {
             fontSize     = 42,
-            critScale    = 1.48,
+            critScale    = 1.70,
             iconScale    = 1.12,
             lineSpacing  = 48,
             scrollSpeed  = 0.92,
@@ -222,7 +222,7 @@ ns.Defaults = {
     fontFace         = STANDARD_TEXT_FONT,
     alpha            = 1.0,
     fontSize         = 36,
-    critScale        = 1.42,
+    critScale        = 1.60,
     iconScale        = 1.08,
     lineSpacing      = 42,
     scrollSpeed      = 0.98,
@@ -338,11 +338,14 @@ function ns:InitDB()
         if prevVersion < 17 then
             -- 兼顾远程职业（术士/法师/暗牧/猎人），默认字号与图标比例整体放大
             ns.db.fontSize = 36
-            ns.db.critScale = 1.42
+            ns.db.critScale = 1.60
             ns.db.iconScale = 1.08
             ns.db.lineSpacing = 42
             ns.db.duration = 1.36
             ns.db.scrollHeight = 168
+        elseif prevVersion < 18 then
+            -- 默认进一步放大暴击字号倍率（配合纯字形无背景框外发光）
+            ns.db.critScale = 1.60
         end
         if ns.db.outlineMode == nil then
             ns.db.outlineMode = ns.db.useOutline and "OUTLINE" or "NONE"

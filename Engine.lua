@@ -215,18 +215,6 @@ local function AcquireItem(parentFrame)
     item:SetBackdropColor(0, 0, 0, 0)
     item:SetBackdropBorderColor(0, 0, 0, 0)
 
-    local textGlow = item:CreateTexture(nil, "BACKGROUND")
-    textGlow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
-    textGlow:SetBlendMode("ADD")
-    textGlow:Hide()
-    item.textGlow = textGlow
-
-    local iconGlow = item:CreateTexture(nil, "BACKGROUND")
-    iconGlow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
-    iconGlow:SetBlendMode("ADD")
-    iconGlow:Hide()
-    item.iconGlow = iconGlow
-
     local iconBorder = item:CreateTexture(nil, "BORDER")
     iconBorder:SetColorTexture(0.05, 0.05, 0.08, 0.92)
     item.iconBorder = iconBorder
@@ -234,6 +222,13 @@ local function AcquireItem(parentFrame)
     local icon = item:CreateTexture(nil, "ARTWORK")
     icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     item.icon = icon
+
+    -- 纯字形柔光层（无任何矩形背景贴图，100% 顺着数字笔画 360° 散发同色辉光）
+    local glowText = item:CreateFontString(nil, "ARTWORK")
+    glowText:SetJustifyH("CENTER")
+    glowText:SetJustifyV("MIDDLE")
+    glowText:Hide()
+    item.glowText = glowText
 
     local text = item:CreateFontString(nil, "OVERLAY")
     text:SetJustifyH("CENTER")
@@ -250,9 +245,12 @@ local function ReleaseItem(item)
     item:SetBackdropColor(0, 0, 0, 0)
     item:SetBackdropBorderColor(0, 0, 0, 0)
     item.icon:SetTexture(nil)
-    if item.iconGlow then item.iconGlow:Hide() end
-    if item.textGlow then item.textGlow:Hide() end
+    if item.glowText then
+        item.glowText:SetText("")
+        item.glowText:Hide()
+    end
     item.text:SetText("")
+    item.hasGlyphGlow = false
     item.isSecret = false
     item.hasBox = false
     item.fontFlags = nil
@@ -369,18 +367,12 @@ local function LayoutItem(item, curFontSize)
             item.icon:SetPoint("CENTER", item.iconBorder, "CENTER", 0, 0)
             item.text:SetPoint("LEFT", item.iconBorder, "RIGHT", ICON_GAP, 0)
         end
-        if item.iconGlow and item.isCrit then
-            item.iconGlow:ClearAllPoints()
-            item.iconGlow:SetPoint("CENTER", item.iconBorder, "CENTER", 0, 0)
-            item.iconGlow:SetSize(outer * 1.9, outer * 1.9)
-        end
     else
         item.text:SetPoint(anchor, item, anchor, 0, 0)
     end
-    if item.textGlow and item.isCrit then
-        item.textGlow:ClearAllPoints()
-        item.textGlow:SetPoint("CENTER", item.text, "CENTER", 0, 0)
-        item.textGlow:SetSize(math.max(48, textWidth * 1.65), math.max(36, curFontSize * 2.1))
+    if item.glowText and item.hasGlyphGlow then
+        item.glowText:ClearAllPoints()
+        item.glowText:SetPoint("CENTER", item.text, "CENTER", -1.5, -1.5)
     end
 end
 
@@ -417,7 +409,11 @@ local function StepItemVisuals(item, progress, baseAlpha)
         local curFontSize = math.max(11, fontSize)
         if not item.lastFontSize or math.abs(curFontSize - item.lastFontSize) >= 0.4 then
             local flags = item.fontFlags or ns:GetFontFlags()
-            item.text:SetFont(ns.db.fontFace or STANDARD_TEXT_FONT, curFontSize, flags)
+            local face = ns.db.fontFace or STANDARD_TEXT_FONT
+            item.text:SetFont(face, curFontSize, flags)
+            if item.glowText and item.hasGlyphGlow then
+                item.glowText:SetFont(face, curFontSize, "")
+            end
             item.lastFontSize = curFontSize
             LayoutItem(item, curFontSize)
         end
@@ -705,28 +701,42 @@ function ns:AddMessage(opts)
     item.fontFlags = flags
     local r, g, b, a = UnpackColor(opts.color)
 
-    item.text:SetFont(ns.db.fontFace or STANDARD_TEXT_FONT, item.baseFontSize, flags)
+    local face = ns.db.fontFace or STANDARD_TEXT_FONT
+    item.text:SetFont(face, item.baseFontSize, flags)
     local estChars = ApplyItemText(item.text, opts, item.isSecret)
-    item.text:SetTextColor(r, g, b, a)
+
+    local useGlyphGlow = (item.isCrit and not opts.box and trackKey ~= "incoming")
+    item.hasGlyphGlow = useGlyphGlow
+
     if trackKey == "incoming" then
+        item.text:SetTextColor(r, g, b, a)
         item.text:SetShadowOffset(2.0, -2.0)
         item.text:SetShadowColor(0.35, 0.00, 0.00, 0.96)
-    elseif item.isCrit then
-        -- 暴击保持原属性色，用同色偏亮阴影产生柔和外发光质感
+        if item.glowText then item.glowText:Hide() end
+    elseif useGlyphGlow then
+        -- 暴击：零背景框，笔芯微微提亮通透度（保留原属性色相），配合底层无描边同文四象限辉光散发纯粹字形外发光！
+        local coreR = r + (1.0 - r) * 0.14
+        local coreG = g + (1.0 - g) * 0.14
+        local coreB = b + (1.0 - b) * 0.14
+        local glowR = math.min(1.0, r * 1.12 + 0.06)
+        local glowG = math.min(1.0, g * 1.12 + 0.06)
+        local glowB = math.min(1.0, b * 1.12 + 0.06)
+        item.text:SetTextColor(coreR, coreG, coreB, a)
         item.text:SetShadowOffset(1.6, -1.6)
-        item.text:SetShadowColor(math.min(1, r * 1.15), math.min(1, g * 1.15), math.min(1, b * 1.15), 0.72)
+        item.text:SetShadowColor(glowR, glowG, glowB, 0.55)
+        if item.glowText then
+            item.glowText:SetFont(face, item.baseFontSize, "")
+            ApplyItemText(item.glowText, opts, item.isSecret)
+            item.glowText:SetTextColor(glowR, glowG, glowB, 0.45)
+            item.glowText:SetShadowOffset(3.0, 3.0)
+            item.glowText:SetShadowColor(glowR, glowG, glowB, 0.45)
+            item.glowText:Show()
+        end
     else
+        item.text:SetTextColor(r, g, b, a)
         item.text:SetShadowOffset(1.5, -1.5)
         item.text:SetShadowColor(0, 0, 0, 0.92)
-    end
-
-    if item.textGlow then
-        if item.isCrit and not opts.box then
-            item.textGlow:SetVertexColor(r, g, b, 0.42)
-            item.textGlow:Show()
-        else
-            item.textGlow:Hide()
-        end
+        if item.glowText then item.glowText:Hide() end
     end
 
     -- 计算文字宽度（Secret Value 安全估算，非 Secret 精确读取）
@@ -746,22 +756,16 @@ function ns:AddMessage(opts)
     if hasIcon then
         item.icon:SetTexture(opts.icon)
         item.icon:Show()
-        -- 暴击图标赋予属性同色亮边框 + ADD 柔和光晕，普通技能深黑边框
+        -- 暴击图标仅保留紧贴边缘的 1px 属性同色亮细边，不加任何外围半透明方框
         if item.isCrit then
             item.iconBorder:SetColorTexture(r, g, b, 1.00)
-            if item.iconGlow then
-                item.iconGlow:SetVertexColor(r, g, b, 0.85)
-                item.iconGlow:Show()
-            end
         else
             item.iconBorder:SetColorTexture(0.05, 0.05, 0.08, 0.92)
-            if item.iconGlow then item.iconGlow:Hide() end
         end
         item.iconBorder:Show()
     else
         item.icon:Hide()
         item.iconBorder:Hide()
-        if item.iconGlow then item.iconGlow:Hide() end
     end
 
     item.hasBox = opts.box and true or false
@@ -920,22 +924,36 @@ function ns:AttachLivePreview(stageFrame)
         item.arcAmp = aamp * 0.48
 
         local flags = ns:GetFontFlags()
+        local face = ns.db.fontFace or STANDARD_TEXT_FONT
         local r, g, b, a = UnpackColor(color)
-        item.text:SetFont(ns.db.fontFace or STANDARD_TEXT_FONT, item.baseFontSize, flags)
+        item.text:SetFont(face, item.baseFontSize, flags)
         local formatted = ns:FormatNumber(s.num)
-        ApplyItemText(item.text, { text = formatted, isCrit = s.isCrit }, false)
-        item.text:SetTextColor(r, g, b, a)
+        local pOpts = { text = formatted, isCrit = s.isCrit }
+        ApplyItemText(item.text, pOpts, false)
+        item.hasGlyphGlow = s.isCrit and true or false
         if item.isCrit then
+            local coreR = r + (1.0 - r) * 0.14
+            local coreG = g + (1.0 - g) * 0.14
+            local coreB = b + (1.0 - b) * 0.14
+            local glowR = math.min(1.0, r * 1.12 + 0.06)
+            local glowG = math.min(1.0, g * 1.12 + 0.06)
+            local glowB = math.min(1.0, b * 1.12 + 0.06)
+            item.text:SetTextColor(coreR, coreG, coreB, a)
             item.text:SetShadowOffset(1.4, -1.4)
-            item.text:SetShadowColor(math.min(1, r * 1.15), math.min(1, g * 1.15), math.min(1, b * 1.15), 0.72)
-            if item.textGlow then
-                item.textGlow:SetVertexColor(r, g, b, 0.40)
-                item.textGlow:Show()
+            item.text:SetShadowColor(glowR, glowG, glowB, 0.55)
+            if item.glowText then
+                item.glowText:SetFont(face, item.baseFontSize, "")
+                ApplyItemText(item.glowText, pOpts, false)
+                item.glowText:SetTextColor(glowR, glowG, glowB, 0.45)
+                item.glowText:SetShadowOffset(2.6, 2.6)
+                item.glowText:SetShadowColor(glowR, glowG, glowB, 0.45)
+                item.glowText:Show()
             end
         else
+            item.text:SetTextColor(r, g, b, a)
             item.text:SetShadowOffset(1, -1)
             item.text:SetShadowColor(0, 0, 0, 0.90)
-            if item.textGlow then item.textGlow:Hide() end
+            if item.glowText then item.glowText:Hide() end
         end
 
         local w = item.text:GetStringWidth()
@@ -947,19 +965,13 @@ function ns:AttachLivePreview(stageFrame)
             item.icon:Show()
             if item.isCrit then
                 item.iconBorder:SetColorTexture(r, g, b, 1.00)
-                if item.iconGlow then
-                    item.iconGlow:SetVertexColor(r, g, b, 0.85)
-                    item.iconGlow:Show()
-                end
             else
                 item.iconBorder:SetColorTexture(0.05, 0.05, 0.08, 0.92)
-                if item.iconGlow then item.iconGlow:Hide() end
             end
             item.iconBorder:Show()
         else
             item.icon:Hide()
             item.iconBorder:Hide()
-            if item.iconGlow then item.iconGlow:Hide() end
         end
 
         LayoutItem(item, item.baseFontSize)
