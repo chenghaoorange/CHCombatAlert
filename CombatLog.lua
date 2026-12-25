@@ -50,7 +50,7 @@ local lastOutgoingEmit = 0      -- 防止密集同帧涌入过多数字堆成一
 local AOE_BURST_WINDOW = 0.40   -- 同一波 AoE 伤害在 0.40s 内到达时，每只怪各复用 1 次该技能图标
 local SPELL_MATCH_WINDOW = 1.80 -- 瞬发/有前摇/远程飞行弹道技能匹配窗口（秒，兼容 36 码暗影箭/火球/灵魂之火）
 local SWING_MATCH_WINDOW = 1.40 -- 玩家平砍匹配窗口（秒，兼容熊形态等事件延迟）
-local DOT_ACTIVE_WINDOW  = 24.0 -- 活跃 DoT 图标轮换记录有效期（秒）
+local DOT_ACTIVE_WINDOW  = 34.0 -- 活跃 DoT 图标轮换与跟踪有效期（秒，完整覆盖痛苦灾祸/生命虹吸/腐蚀术等 24-30s 持续时间）
 local lastChannelCastTime = 0   -- 最近一次施放引导/高频 AoE DoT 技能的时间
 local lastDmgDotCastTime  = 0   -- 最近一次【服务器确认成功】施放伤害性 DoT 技能的时间（兼容战斗中 aura.name/spellId 为 secret value）
 local isChannelingDmg     = false -- 是否正在引导伤害技能（服务器 CHANNEL_START 确认，STOP 立即清零）
@@ -452,8 +452,8 @@ end
 -- 纯 DoT 技能（释放瞬间【没有直接伤害】，必须等 ~2-3 秒后才开始第一跳！）
 -- 绝不把它们塞进 lastPlayerSpellId，彻底杜绝“一释放腐蚀/痛苦就立刻误弹队友伤害”的假跳字！
 local PURE_DOT_KEYWORDS = {
-    -- 术士
-    "腐蚀术", "痛苦诅咒", "痛楚", "生命虹吸", "痛苦无常", "厄运诅咒",
+    -- 术士（含无限服真实译名“痛苦灾祸”）
+    "腐蚀术", "痛苦诅咒", "痛苦灾祸", "痛楚", "生命虹吸", "痛苦无常", "厄运诅咒",
     "Corruption", "Curse of Agony", "Bane of Agony", "Agony", "Siphon Life", "Unstable Affliction", "Curse of Doom", "Bane of Doom",
     -- 牧师
     "暗言术：痛", "暗言术:痛", "吸血鬼之触", "噬灵瘟疫",
@@ -517,7 +517,7 @@ local function RecordDoTSpell(spellId)
             icon          = (icon and not ns:IsSecret(icon)) and icon or nil,
             lastTickAt    = now,
             firstTickAt   = now + firstTickDelay,
-            expiresAt     = now + 22.0,
+            expiresAt     = now + DOT_ACTIVE_WINDOW,
             isPhysicalDot = isPhysicalDot,
         }
         -- 1. 绑定当前目标（切目标时自动清空，绝不串到新目标！）
@@ -528,14 +528,15 @@ local function RecordDoTSpell(spellId)
         if targetGuid then
             local entry = knownDotTargets[targetGuid]
             if not entry then
-                entry = { expiresAt = now + 22.0, dots = {} }
+                entry = { expiresAt = now + DOT_ACTIVE_WINDOW, dots = {} }
                 knownDotTargets[targetGuid] = entry
             end
-            entry.expiresAt = now + 22.0
+            entry.expiresAt = now + DOT_ACTIVE_WINDOW
             entry.dots[spellId] = {
                 icon          = dotInfo.icon,
                 lastTickAt    = now,
                 firstTickAt   = now + firstTickDelay,
+                expiresAt     = now + DOT_ACTIVE_WINDOW,
                 isPhysicalDot = isPhysicalDot,
             }
         end
@@ -987,13 +988,18 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 -- （彻底移除无动作的 isOpener 放行，避免不在视野/未出手时满屏弹出队友伤害！）
                 if ns.db.filterOthers then
                     if not hasOwnAction then
-                        Dbg(string.format("DROP(noAction) unit=%s dt=%s amtSec=%s spell=%s debuff=%s(%d) known=%s ch=%s",
+                        local tCnt, gCnt = 0, 0
+                        for _ in pairs(activeTargetDots) do tCnt = tCnt + 1 end
+                        if knownGuid and knownDotTargets[knownGuid] then
+                            for _ in pairs(knownDotTargets[knownGuid].dots) do gCnt = gCnt + 1 end
+                        end
+                        Dbg(string.format("DROP(noAction) unit=%s dt=%s amtSec=%s spell=%s debuff=%s(%d) known=%s tDot=%d gDot=%d ch=%s",
                             tostring(unitTarget),
                             ns:IsSecret(damageType) and "SECRET" or tostring(damageType),
                             tostring(isAmtSecret),
                             tostring(hasOwnSpell),
                             tostring(hasOwnDebuff), ownDebuffCount,
-                            tostring(hasKnownDot),
+                            tostring(hasKnownDot), tCnt, gCnt,
                             tostring(isChannelHit)))
                         return
                     end
