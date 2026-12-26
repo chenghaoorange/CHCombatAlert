@@ -63,8 +63,10 @@ local function RefreshFeedRows()
                         row.text:SetPoint("LEFT", row, "LEFT", 2, 0)
                     end
 
-                    if entry.isSecret then
-                        row.text:SetFormattedText(entry.fmt, entry.secretVal)
+                    if entry.args then
+                        pcall(row.text.SetFormattedText, row.text, entry.fmt, unpack(entry.args))
+                    elseif entry.isSecret then
+                        pcall(row.text.SetFormattedText, row.text, entry.fmt, entry.secretVal)
                     else
                         row.text:SetText(entry.plainText)
                     end
@@ -310,7 +312,10 @@ function ns:AddFeedEntry(opts)
         isSecret = isSecret,
     }
 
-    if isSecret then
+    if opts.format and opts.args then
+        entry.fmt = timePrefix .. tagStr .. "|cFF" .. bodyHex .. opts.format .. "|r" .. critMark
+        entry.args = opts.args
+    elseif isSecret then
         entry.fmt = timePrefix .. tagStr .. "|cFF" .. bodyHex .. prefix .. "%s" .. suffix .. "|r" .. critMark
         entry.secretVal = opts.text
     else

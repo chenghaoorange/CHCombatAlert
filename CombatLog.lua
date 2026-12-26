@@ -1337,14 +1337,15 @@ local function ConsumeReadyDotSlot(unit, isSameAsTarget, damageType, isDmgTypeKn
     return nil
 end
 
--- 尝试从直伤队列匹配并消费一条直接伤害技能（含弹道飞行保护 + 法术系别校验）
+-- 尝试从直伤队列匹配并消费一条直接伤害技能（含弹道飞行保护 + 法术系别校验 + 下一次近战技能物理限定）
 local function TryConsumeDirectSpell(damageType, isDmgTypeKnown, hasReadyDotSlot, now)
     for i = 1, #pendingDirectSpells do
         local entry = pendingDirectSpells[i]
         if now <= entry.expiresAt then
             local schoolMismatch = (entry.school ~= nil and isDmgTypeKnown and entry.school ~= damageType)
+            local nextMeleeMismatch = (entry.isNextMelee == true and isDmgTypeKnown and damageType > 1)
             local isTravelPending = ((now - entry.castAt) < entry.minTravel) and hasReadyDotSlot
-            if (not schoolMismatch) and (not isTravelPending) then
+            if (not schoolMismatch) and (not nextMeleeMismatch) and (not isTravelPending) then
                 table.remove(pendingDirectSpells, i)
                 return entry
             end

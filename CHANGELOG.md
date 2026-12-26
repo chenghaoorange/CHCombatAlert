@@ -1,5 +1,12 @@
 # 更新日志 (Changelog)
 
+## v2.8.12 (2026-12-26)
+
+### 全仓 8 模块全面健康审计与加固
+- **修复下一次近战替换技能（`槌击 / 英勇打击 / 顺劈斩`）未限定物理伤害**：在 `TryConsumeDirectSpell` 中新增 `nextMeleeMismatch` 校验，排队期间即使队友打出魔法伤害也绝不会误抢 `槌击` 图标（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）。
+- **加固战斗信息流（`Feed.lua`）战报与秘密值渲染**：支持 `opts.format` + `opts.args` 完整记录脱战总伤与 DPS 战报，并对 `SetFormattedText` 增加 `pcall` 安全保护（[Feed.lua](file:///E:/aiwow/CHCombatAlert/Feed.lua)）。
+- **全仓静态健康校验通过**：8 个 `.lua` 模块全部实现 **0 语法错误、0 前向引用、0 未初始化字体 `SetText`、0 违规 Secret Value 比较**。
+
 ## v2.8.11 (2026-12-26)
 
 ### 彻底隐藏 Secret Value `0` 伤害（解决熊T经常弹出 `[槌击] 0`）
