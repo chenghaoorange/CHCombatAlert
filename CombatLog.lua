@@ -431,63 +431,81 @@ local function IsChannelSpell(spellId)
     return IsChannelSpellName(ns:GetSpellName(spellId))
 end
 
--- 无伤害纯工具 / 诅咒 / 控制 / Buff / 饰品 / 消耗品 / 坐骑黑名单（第 1 道瞬发过滤字典）
--- 注意：精准写出“元素诅咒/元素灾祸/虚弱诅咒/浩劫”等，绝不误伤伤害技能“痛苦诅咒/痛苦灾祸/厄运诅咒/末日灾祸”！
+-- 无伤害纯工具 / 诅咒 / 控制 / Buff / 饰品 / 消耗品 / 坐骑（第 1 道精确过滤字典）
+-- 原则：
+-- 1. 绝不使用宽泛短词（如“狂暴/迅捷/嗜血/毒药/光环/灼热图腾/盾击/拳击”），避免误杀战士“嗜血”、武器技能或自定义真伤害技能！
+-- 2. 精准区分同名异义技能（如萨满增益“嗜血”vs 战士伤害“嗜血”、蓝胖子嘲讽“折磨”vs 术士引导“折磨”），交由官方说明语义判定！
+local EXACT_NON_DAMAGE_NAMES = {
+    ["狂暴"] = true, ["疾跑"] = true, ["闪避"] = true, ["消失"] = true, ["潜行"] = true,
+    ["激怒"] = true, ["激活"] = true, ["低吼"] = true, ["嘲讽"] = true, ["鲁莽"] = true,
+    ["闪现"] = true, ["唤醒"] = true, ["沉默"] = true, ["恐惧"] = true, ["放逐"] = true,
+    ["诱惑"] = true, ["感知"] = true, ["假死"] = true, ["威慑"] = true, ["逃脱"] = true,
+    ["误导"] = true, ["妖术"] = true, ["风剪"] = true, ["开锁"] = true, ["扰乱"] = true,
+    ["偷袭"] = true, ["肾击"] = true, ["冷血"] = true, ["冲动"] = true, ["佯攻"] = true,
+    ["切割"] = true, ["浩劫"] = true, ["援护"] = true, ["冲锋"] = true, ["拦截"] = true,
+    ["伺机待发"] = true, ["预谋"] = true, ["暗影步"] = true, ["英勇"] = true,
+    ["Berserking"] = true, ["Sprint"] = true, ["Evasion"] = true, ["Vanish"] = true,
+    ["Stealth"] = true, ["Enrage"] = true, ["Innervate"] = true, ["Growl"] = true,
+    ["Taunt"] = true, ["Recklessness"] = true, ["Blink"] = true, ["Evocation"] = true,
+    ["Silence"] = true, ["Fear"] = true, ["Banish"] = true, ["Feign Death"] = true,
+    ["Deterrence"] = true, ["Disengage"] = true, ["Misdirection"] = true, ["Hex"] = true,
+    ["Wind Shear"] = true, ["Distract"] = true, ["Cheap Shot"] = true, ["Kidney Shot"] = true,
+    ["Cold Blood"] = true, ["Adrenaline Rush"] = true, ["Feint"] = true, ["Slice and Dice"] = true,
+    ["Preparation"] = true, ["Premeditation"] = true, ["Shadowstep"] = true, ["Havoc"] = true,
+    ["Charge"] = true, ["Intercept"] = true, ["Intervene"] = true, ["Heroism"] = true,
+}
+
 local NON_DAMAGE_KEYWORDS = {
     -- 术士全系无伤害诅咒、结界、增幅、宠物契约与工具（含无限服灾祸变体）
     "元素诅咒", "元素灾祸", "暗影诅咒", "暗影灾祸", "鲁莽诅咒", "鲁莽灾祸",
     "虚弱诅咒", "虚弱灾祸", "语言诅咒", "语言灾祸", "疲劳诅咒", "疲劳灾祸",
-    "浩劫", "诅咒增幅", "恶魔牺牲", "恶魔支配", "灵魂链接", "恶魔优雅", "恶魔法阵", "恶魔传送门",
+    "诅咒增幅", "恶魔牺牲", "恶魔支配", "灵魂链接", "恶魔优雅", "恶魔法阵", "恶魔传送门",
     "防护暗影结界", "暗影防护", "防护火焰结界", "防护冰霜结界", "吸取法力", "生命通道",
-    "解除诅咒", "驱散诅咒", "恐惧", "嚎叫", "放逐", "奴役恶魔", "诱惑", "生命分流", "黑暗契约",
+    "解除诅咒", "驱散诅咒", "恐惧嚎叫", "奴役恶魔", "生命分流", "黑暗契约",
     "魔甲术", "邪甲术", "恶魔皮肤", "侦测隐形", "魔息术", "治疗石", "灵魂石", "火焰石", "法术石",
-    "灵魂碎裂", "基尔罗格", "召唤", "感知", "不灭决心", "黑暗再生", "灵魂收割",
+    "灵魂碎裂", "基尔罗格", "召唤", "不灭决心", "黑暗再生", "灵魂收割",
     "Curse of the Elements", "Curse of Shadow", "Curse of Recklessness",
-    "Curse of Weakness", "Curse of Tongues", "Curse of Exhaustion", "Havoc",
+    "Curse of Weakness", "Curse of Tongues", "Curse of Exhaustion",
     "Amplify Curse", "Demonic Sacrifice", "Fel Domination", "Soul Link", "Shadow Ward",
-    "Drain Mana", "Health Funnel", "Howl of Terror", "Remove Curse", "Fear", "Banish",
+    "Drain Mana", "Health Funnel", "Howl of Terror", "Remove Curse",
     "Enslave Demon", "Life Tap", "Dark Pact", "Demonic Grace", "Demonic Circle",
-    -- 德鲁伊 / 战士 / 圣骑士 / DK 无伤害技能（咆哮、精灵之火、破甲、冲锋、圣印、树皮等）
-    "精灵之火", "挫志咆哮", "挑战咆哮", "狂奔怒吼", "野性冲锋", "树皮术", "激活", "激怒",
-    "猛虎之怒", "急奔", "生存本能", "自然之握", "休眠", "安抚动物", "荆棘术",
-    "嘲讽", "低吼", "盾墙", "破釜沉舟", "狂暴之怒", "血性狂暴", "战斗怒吼", "命令怒吼",
-    "挫志怒吼", "挑战怒吼", "刺耳怒吼", "破胆怒吼", "破甲攻击", "冲锋", "拦截", "援护",
-    "鲁莽", "死亡之愿", "横扫攻击", "反击风暴", "盾牌格挡", "法术反射", "缴械", "拳击", "盾击",
-    "圣印", "圣佑术", "圣盾", "神恩术", "神圣恳求", "复仇之怒", "制裁之锤", "忏悔", "正义之怒",
+    -- 德鲁伊 / 战士 / 圣骑士 / DK 无伤害技能（咆哮、精灵之火、破甲、圣印、树皮、祝福等）
+    "精灵之火", "挫志咆哮", "挑战咆哮", "狂奔怒吼", "野性冲锋", "树皮术",
+    "猛虎之怒", "急奔", "生存本能", "自然之握", "休眠", "安抚动物",
+    "盾墙", "破釜沉舟", "狂暴之怒", "血性狂暴", "战斗怒吼", "命令怒吼",
+    "挫志怒吼", "挑战怒吼", "刺耳怒吼", "破胆怒吼", "破甲攻击",
+    "死亡之愿", "反击风暴", "盾牌格挡", "法术反射", "缴械",
+    "圣印", "圣佑术", "圣盾术", "神恩术", "神圣恳求", "复仇之怒", "忏悔", "正义之怒",
     "保护祝福", "自由祝福", "牺牲祝福", "拯救祝福", "王者祝福", "力量祝福", "智慧祝福", "庇护祝福", "野性印记",
-    "寒冬号角", "冰封之韧", "反魔法护罩", "白骨之盾", "心灵冰冻", "绞袭", "死亡之握", "活力分流",
-    -- 法师 / 牧师 / 盗贼 / 猎人 / 萨满 无伤害辅助、控场、爆发增益与图腾
-    "变形术", "法术反制", "法术偷取", "气定神闲", "奥术强化", "冰冷血脉", "闪现", "唤醒",
-    "寒冰屏障", "寒冰护体", "法力护盾", "防护火焰", "防护冰霜", "魔法抑制", "魔法增效", "缓落", "隐形", "镜像",
+    "寒冬号角", "冰封之韧", "反魔法护罩", "白骨之盾", "心灵冰冻", "绞袭", "活力分流",
+    -- 法师 / 牧师 / 盗贼 / 猎人 / 萨满 无伤害辅助、控场、爆发增益与无伤害图腾
+    "变形术", "法术反制", "法术偷取", "气定神闲", "奥术强化", "冰冷血脉",
+    "寒冰屏障", "寒冰护体", "法力护盾", "防护火焰", "防护冰霜", "魔法抑制", "魔法增效", "缓落", "隐形术", "镜像",
     "真言术：韧", "真言术:韧", "真言术：盾", "真言术:盾", "心灵之火", "渐隐", "心灵专注",
-    "能量灌注", "痛苦压制", "消散", "吸血鬼的拥抱", "心灵尖啸", "沉默", "精神控制", "束缚亡灵",
-    "闷棍", "致盲", "偷袭", "肾击", "脚踢", "佯攻", "切割", "冷血", "冲动", "剑刃乱舞",
-    "伺机待发", "预谋", "暗影步", "嫁祸诀窍", "拆卸", "扰乱", "开锁", "潜行", "消失", "疾跑", "闪避", "斗篷",
-    "猎人印记", "假死", "威慑", "逃脱", "误导", "急速射击", "狂野怒火", "震荡射击", "翼龙钉刺",
-    "冰冻陷阱", "冰霜陷阱", "毒蛇陷阱", "恐吓野兽", "野兽之眼", "鹰眼术", "照明弹", "守护", "追踪",
-    "嗜血", "英勇", "元素掌握", "自然迅捷", "萨满之怒", "幽魂之狼", "风剪", "妖术",
-    "闪电之盾", "水之护盾", "大地之盾", "火舌武器", "风怒武器", "石化武器", "冰封武器", "大地生命武器",
+    "能量灌注", "痛苦压制", "消散", "吸血鬼的拥抱", "心灵尖啸", "精神控制", "束缚亡灵",
+    "闷棍", "致盲", "嫁祸诀窍", "拆卸", "斗篷",
+    "猎人印记", "急速射击", "狂野怒火", "震荡射击",
+    "冰冻陷阱", "冰霜陷阱", "毒蛇陷阱", "恐吓野兽", "野兽之眼", "鹰眼术", "照明弹", "追踪",
+    "元素掌握", "自然迅捷", "萨满之怒", "幽魂之狼",
+    "水之护盾", "大地之盾", "火舌武器", "风怒武器", "石化武器", "冰封武器", "大地生命武器",
     "战栗图腾", "净化图腾", "清毒图腾", "大地之力图腾", "风怒图腾", "空气之怒图腾", "石肤图腾",
-    "治疗之泉", "法力之泉", "法力之潮", "根基图腾", "灼热图腾", "火元素图腾", "土元素图腾",
+    "治疗之泉", "法力之泉", "法力之潮", "根基图腾", "火元素图腾", "土元素图腾",
     -- 种族天赋、饰品主动爆发、药水合剂、工程道具、专业与坐骑
-    "亡灵意志", "血性狂怒", "石像形态", "逃命专家", "影遁", "奥术洪流", "战争践踏", "狂暴",
-    "短暂强力", "短暂能量", "不稳定的力量", "思维加速", "精华", "护符", "徽章", "饰品",
-    "推进器", "火箭靴", "降落伞", "隐形装置", "药水", "药剂", "合剂", "符文", "茶", "宝石",
-    "磨刀石", "平衡石", "巫师之油", "法力之油", "毒药", "速效药膏", "麻痹药膏", "减速药膏", "致伤药膏",
-    "驱散", "净化", "清洁", "消毒", "水下呼吸", "复活", "复生", "起死回生",
-    "传送", "炉石", "制造", "附魔", "采集", "草药", "采矿", "剥皮", "钓鱼", "烹饪", "急救",
-    "坐骑", "骑乘", "迅捷", "缰绳", "哨子", "形态", "姿态", "变身", "光环",
-    "Faerie Fire", "Demoralizing Roar", "Challenging Roar", "Barkskin", "Innervate", "Enrage",
-    "Tiger's Fury", "Dash", "Sunder Armor", "Charge", "Intercept", "Intervene", "Bloodrage",
-    "Recklessness", "Death Wish", "Disarm", "Pummel", "Shield Bash", "Counterspell", "Spellsteal",
+    "亡灵意志", "血性狂怒", "石像形态", "逃命专家", "影遁", "奥术洪流", "战争践踏",
+    "短暂强力", "短暂能量", "不稳定的力量", "思维加速", "生命护符", "战斗徽章", "饰品",
+    "火箭靴", "降落伞", "隐形装置", "药水", "药剂", "合剂", "茶", "法力宝石",
+    "磨刀石", "平衡石", "巫师之油", "法力之油", "速效药膏", "麻痹药膏", "减速药膏", "致伤药膏",
+    "驱散魔法", "净化术", "清洁术", "消毒术", "水下呼吸", "复活", "复生", "起死回生",
+    "传送", "炉石", "附魔", "草药", "采矿", "剥皮", "钓鱼", "烹饪", "急救",
+    "坐骑", "骑乘", "缰绳", "哨子", "形态", "姿态", "变身",
+    "Faerie Fire", "Demoralizing Roar", "Challenging Roar", "Barkskin",
+    "Tiger's Fury", "Dash", "Sunder Armor", "Bloodrage",
+    "Death Wish", "Disarm", "Counterspell", "Spellsteal",
     "Presence of Mind", "Arcane Power", "Icy Veins", "Pain Suppression", "Power Infusion",
-    "Slice and Dice", "Cold Blood", "Adrenaline Rush", "Blade Flurry", "Preparation", "Feint",
-    "Kick", "Kidney Shot", "Cheap Shot", "Rapid Fire", "Bestial Wrath", "Misdirection",
-    "Concussive Shot", "Wyvern Sting", "Freezing Trap", "Frost Trap", "Bloodlust", "Heroism",
-    "Will of the Forsaken", "Blood Fury", "Berserking", "Stoneform", "Escape Artist", "Shadowmeld",
-    "Arcane Torrent", "War Stomp", "Taunt", "Growl", "Shield Wall", "Last Stand", "Polymorph",
-    "Sap", "Blind", "Blink", "Evocation", "Ice Block", "Ice Barrier", "Mana Shield", "Dispel",
-    "Cleanse", "Hunter's Mark", "Feign Death", "Stealth", "Vanish", "Sprint", "Evasion",
+    "Polymorph", "Sap", "Blind", "Ice Block", "Ice Barrier", "Mana Shield", "Dispel",
+    "Cleanse", "Hunter's Mark", "Rapid Fire", "Bestial Wrath", "Concussive Shot",
+    "Freezing Trap", "Frost Trap", "Will of the Forsaken", "Blood Fury", "Stoneform",
+    "Escape Artist", "Shadowmeld", "Arcane Torrent", "War Stomp", "Shield Wall", "Last Stand",
 }
 
 -- 仅针对技能说明可能只写“向敌人射击/投掷”而未出现“伤害”二字的基础远程武器动作保底白名单
@@ -498,6 +516,9 @@ local WEAPON_SHOOT_KEYWORDS = {
 
 local function IsNonDamageByKeyword(name)
     if not name or ns:IsSecret(name) or type(name) ~= "string" then return false end
+    if EXACT_NON_DAMAGE_NAMES[name] then
+        return true
+    end
     for _, kw in ipairs(NON_DAMAGE_KEYWORDS) do
         if name:find(kw, 1, true) then
             return true
@@ -667,8 +688,14 @@ local function InspectSpellDamageProfile(spellId, isPetSpell)
 
         for clause in normalized:gmatch("[^\n]+") do
             local lc = clause:lower()
-            -- 判定该分句是否为“增伤/减伤/吸收/受击打断/反伤附魔”等非直接施害修饰分句
-            local isModifierClause =
+            local explicitActiveDmg =
+                (clause:find("造成", 1, true) ~= nil and (clause:find("伤害", 1, true) ~= nil or clause:find("%d+%s*点") ~= nil))
+                or (clause:find("武器伤害", 1, true) ~= nil)
+                or (lc:find("deals? ") ~= nil and lc:find("damage") ~= nil)
+                or (lc:find("inflicts? ") ~= nil and lc:find("damage") ~= nil)
+
+            -- 判定该分句是否为纯“增伤/减伤/吸收/受击打断/反伤附魔”修饰分句（若同句明确写了“造成XX伤害”则绝不丢弃！）
+            local isModifierClause = (not explicitActiveDmg) and (
                 clause:find("伤害提高", 1, true) or clause:find("伤害增加", 1, true) or clause:find("伤害加成", 1, true)
                 or clause:find("伤害和治疗", 1, true) or clause:find("提高.-伤害") or clause:find("增加.-伤害")
                 or clause:find("伤害降低", 1, true) or clause:find("伤害减少", 1, true)
@@ -682,17 +709,13 @@ local function InspectSpellDamageProfile(spellId, isPetSpell)
                 or lc:find("increases? .-damage") or lc:find("damage increased") or lc:find("damage and healing")
                 or lc:find("reduces? .-damage") or lc:find("absorbs? .-damage") or lc:find("damage taken")
                 or lc:find("break .-effect") or lc:find("interrupt") or lc:find("attackers? ")
+            )
 
             if not isModifierClause then
-                local dealsDmg =
-                    (clause:find("造成", 1, true) and (clause:find("伤害", 1, true) or clause:find("%d+%s*点")))
-                    or (clause:find("武器伤害", 1, true) ~= nil)
+                local dealsDmg = explicitActiveDmg
                     or ((clause:find("吸取", 1, true) or clause:find("转移", 1, true) or clause:find("夺取", 1, true))
                         and clause:find("生命", 1, true) and not clause:find("宠物", 1, true))
-                    or (lc:find("deals? ") and lc:find("damage"))
                     or (lc:find("causes? ") and lc:find("damage"))
-                    or (lc:find("inflicts? ") and lc:find("damage"))
-                    or (lc:find("weapon damage", 1, true) ~= nil)
                     or ((lc:find("drains? ") or lc:find("transfers? ")) and lc:find("health") and not lc:find("pet"))
 
                 if dealsDmg then
@@ -818,27 +841,46 @@ local function MatchKeywords(name, list)
 end
 
 -- 有飞行弹道的远程直伤技能（出手后 0.25s 内到达的伤害基本都是怪身上原有的 DoT 跳字，绝不能抢走弹道技能图标！）
+-- 已移除无伤害的“震荡射击”，防止与黑名单冲突
 local TRAVEL_SPELL_KEYWORDS = {
     "暗影箭", "烧尽", "混乱之箭", "鬼影缠身", "灵魂之火", "死亡缠绕",
     "火球术", "寒冰箭", "霜火之箭", "炎爆术", "冰枪术",
     "闪电箭", "闪电链", "熔岩爆裂",
-    "瞄准射击", "奥术射击", "稳固射击", "奇美拉射击", "杀戮射击", "震荡射击", "多重射击",
+    "瞄准射击", "奥术射击", "稳固射击", "奇美拉射击", "杀戮射击", "多重射击",
     "Shadow Bolt", "Incinerate", "Chaos Bolt", "Haunt", "Soul Fire", "Death Coil",
     "Fireball", "Frostbolt", "Frostfire Bolt", "Pyroblast", "Ice Lance",
     "Lightning Bolt", "Chain Lightning", "Lava Burst",
-    "Aimed Shot", "Arcane Shot", "Steady Shot", "Chimera Shot", "Kill Shot", "Concussive Shot", "Multi-Shot",
+    "Aimed Shot", "Arcane Shot", "Steady Shot", "Chimera Shot", "Kill Shot", "Multi-Shot",
 }
 
 -- 法术系别推测（用于精准分流不同系别的直伤与 DoT 槽位，如火焰献祭 vs 暗影腐蚀/折磨 vs 自然毒药）
+-- 严格按特例优先级顺序判定，避免“星火术”误判成火焰、“愤怒之锤”误判成自然！
 local function GuessSpellSchool(spellId)
     if not spellId or ns:IsSecret(spellId) then return nil end
     local name = ns:GetSpellName(spellId)
     if not name or ns:IsSecret(name) or type(name) ~= "string" then return nil end
-    if name:find("霜火", 1, true) or name:find("Frostfire", 1, true) or name:find("混乱之箭", 1, true) or name:find("Chaos Bolt", 1, true) then
-        return nil -- 多系混合伤害不做单一系别硬卡
+    -- 多系混合或各版本属性不固定的技能返回 nil（不硬卡单一系别，100% 不漏显）
+    if name:find("霜火", 1, true) or name:find("Frostfire", 1, true)
+        or name:find("混乱之箭", 1, true) or name:find("Chaos Bolt", 1, true)
+        or name:find("暗影烈焰", 1, true) or name:find("Shadowflame", 1, true)
+        or name:find("阳炎", 1, true) or name:find("Sunfire", 1, true)
+    then
+        return nil
+    -- 优先特例：德鲁伊“星火术”是奥术(64)，不能被后面的“火”误判为火焰(4)
+    elseif name:find("星火", 1, true) or name:find("Starfire", 1, true) then
+        return 64 -- 奥术
+    -- 优先特例：圣骑士“愤怒之锤/驱邪术/审判/神圣震击/神圣风暴/神圣愤怒”是神圣(2)，不能被“愤怒”误判为自然(8)
+    elseif name:find("愤怒之锤", 1, true) or name:find("驱邪", 1, true) or name:find("审判", 1, true)
+        or name:find("神圣", 1, true) or name:find("圣光", 1, true) or name:find("惩击", 1, true)
+        or name:find("奉献", 1, true) or name:find("谴责", 1, true) or name:find("苦修", 1, true)
+        or name:find("Hammer of Wrath", 1, true) or name:find("Exorcism", 1, true)
+        or name:find("Judgement", 1, true) or name:find("Judgment", 1, true)
+        or name:find("Holy", 1, true) or name:find("Consecration", 1, true)
+    then
+        return 2 -- 神圣
     elseif name:find("暗影", 1, true) or name:find("腐蚀", 1, true) or name:find("痛苦", 1, true) or name:find("灾祸", 1, true) or name:find("虹吸", 1, true) or name:find("折磨", 1, true) or name:find("吸取", 1, true) or name:find("无常", 1, true) or name:find("鬼影", 1, true) or name:find("厄运", 1, true) or name:find("末日", 1, true) or name:find("死亡缠绕", 1, true) or name:find("暗言术", 1, true) or name:find("吸血鬼", 1, true) or name:find("噬灵", 1, true) or name:find("精神鞭笞", 1, true) or name:find("精神灼烧", 1, true) or name:find("心灵震爆", 1, true) or name:find("血之疫病", 1, true) or name:find("枯萎凋零", 1, true) or name:find("黑箭", 1, true) or name:find("Shadow", 1, true) or name:find("Agony", 1, true) or name:find("Corruption", 1, true) or name:find("Torment", 1, true) then
         return 32 -- 暗影
-    elseif name:find("火", 1, true) or name:find("炎", 1, true) or name:find("烧尽", 1, true) or name:find("灼热", 1, true) or name:find("献祭", 1, true) or name:find("燃烧", 1, true) or name:find("点燃", 1, true) or name:find("熔岩", 1, true) or name:find("阳炎", 1, true) or name:find("爆炸", 1, true) or name:find("Fire", 1, true) or name:find("Immolate", 1, true) or name:find("Incinerate", 1, true) then
+    elseif name:find("火", 1, true) or name:find("炎", 1, true) or name:find("烧尽", 1, true) or name:find("灼热", 1, true) or name:find("献祭", 1, true) or name:find("燃烧", 1, true) or name:find("点燃", 1, true) or name:find("熔岩", 1, true) or name:find("爆炸", 1, true) or name:find("Fire", 1, true) or name:find("Immolate", 1, true) or name:find("Incinerate", 1, true) then
         return 4 -- 火焰
     elseif name:find("冰", 1, true) or name:find("寒", 1, true) or name:find("霜", 1, true) or name:find("暴风雪", 1, true) or name:find("Frost", 1, true) or name:find("Blizzard", 1, true) then
         return 16 -- 冰霜
@@ -846,8 +888,6 @@ local function GuessSpellSchool(spellId)
         return 8 -- 自然
     elseif name:find("奥术", 1, true) or name:find("魔爆", 1, true) or name:find("月火", 1, true) or name:find("星", 1, true) or name:find("Arcane", 1, true) or name:find("Moonfire", 1, true) or name:find("Star", 1, true) then
         return 64 -- 奥术
-    elseif name:find("神圣", 1, true) or name:find("圣光", 1, true) or name:find("惩击", 1, true) or name:find("奉献", 1, true) or name:find("圣印", 1, true) or name:find("谴责", 1, true) or name:find("苦修", 1, true) or name:find("Holy", 1, true) or name:find("Consecration", 1, true) then
-        return 2 -- 神圣
     end
     return nil
 end
