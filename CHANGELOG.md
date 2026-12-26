@@ -1,5 +1,13 @@
 # 更新日志 (Changelog)
 
+## v2.8.11 (2026-12-26)
+
+### 彻底隐藏 Secret Value `0` 伤害（解决熊T经常弹出 `[槌击] 0`）
+- **原因**：WoW Forever (`16001`) 战斗中 `UNIT_COMBAT` 的 `amount` 为加密 Secret Value（无法在 Lua 中判断是否 `== 0`）；当熊T `槌击` 等下一次近战技能排队时，遇到未命中/吸收/空事件上报的 `0` 数值会直接弹出 `[槌击] 0`，并提前抢走图标导致紧接着的真实伤害降级成平砍剑图标。
+- **修复**：
+  - **接入 WoW 12.x 官方 `C_CurveUtil` 原生 Step 曲线（[Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）**：在 C++ 渲染层直接对 `amount == 0` 的 Secret Value 输出 `alpha = 0`（连同图标一起隐身，`amount >= 1` 正常显示），100% 合规零报错。
+  - **延长下一次近战替换技能排队窗口（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）**：`槌击 / 英勇打击 / 顺劈斩` 独立使用 `3.20s` 匹配窗口，适配慢速武器挥击节奏。
+
 ## v2.8.10 (2026-12-26)
 
 ### 修复副本内队友触发的“免疫！/未命中！”被误判为自己并乱贴技能图标的 Bug

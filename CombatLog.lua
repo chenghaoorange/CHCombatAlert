@@ -54,6 +54,7 @@ local lastOutgoingEmit = 0      -- 仅用于未开启过滤时的兜底节流
 local AOE_BURST_WINDOW = 0.40   -- 同一波 AoE 伤害在 0.40s 内到达时，每只怪各复用 1 次该技能图标
 local SPELL_MATCH_WINDOW = 2.00 -- 瞬发/有前摇/远程飞行弹道技能匹配窗口（秒，兼容 36 码暗影箭/火球/灵魂之火）
 local SWING_MATCH_WINDOW = 1.40 -- 玩家平砍匹配窗口（秒，兼容熊形态等事件延迟）
+local NEXT_MELEE_WINDOW  = 3.20 -- 下一次近战替换技能（槌击/英勇打击/顺劈斩）等待平砍挥出窗口（秒）
 local DOT_ACTIVE_WINDOW  = 34.0 -- 活跃 DoT 槽位跟踪有效期（秒，完整覆盖痛苦灾祸/生命虹吸/腐蚀术等 24-30s 持续时间）
 local isChannelingDmg    = false -- 是否正在引导伤害技能（服务器 CHANNEL_START 确认，STOP 立即清零）
 local channelSpellId     = nil
@@ -897,6 +898,17 @@ local function IsTravelSpell(spellId)
     return MatchKeywords(ns:GetSpellName(spellId), TRAVEL_SPELL_KEYWORDS)
 end
 
+-- 下一次近战替换型技能（槌击 / 英勇打击 / 顺劈斩）：按键先排队，需等待下一次平砍挥出才真正结算伤害！
+local NEXT_MELEE_KEYWORDS = {
+    "槌击", "锤击", "英勇打击", "顺劈斩",
+    "Maul", "Heroic Strike", "Cleave",
+}
+
+local function IsNextMeleeSpell(spellId)
+    if not spellId or ns:IsSecret(spellId) then return false end
+    return MatchKeywords(ns:GetSpellName(spellId), NEXT_MELEE_KEYWORDS)
+end
+
 local function IsPureDoTSpell(spellId)
     if not spellId or ns:IsSecret(spellId) then return false end
     if MatchKeywords(ns:GetSpellName(spellId), PURE_DOT_KEYWORDS) then
@@ -989,13 +1001,15 @@ local function PushDirectSpell(spellId)
     while #pendingDirectSpells >= 3 do
         table.remove(pendingDirectSpells, 1)
     end
+    local isNextMelee = IsNextMeleeSpell(spellId)
     table.insert(pendingDirectSpells, {
-        spellId   = spellId,
-        castAt    = now,
-        expiresAt = now + SPELL_MATCH_WINDOW,
-        minTravel = IsTravelSpell(spellId) and 0.25 or 0.0,
-        school    = GuessSpellSchool(spellId),
-        isAoE     = IsAoESpell(spellId),
+        spellId     = spellId,
+        castAt      = now,
+        expiresAt   = now + (isNextMelee and NEXT_MELEE_WINDOW or SPELL_MATCH_WINDOW),
+        minTravel   = IsTravelSpell(spellId) and 0.25 or 0.0,
+        school      = GuessSpellSchool(spellId),
+        isAoE       = IsAoESpell(spellId),
+        isNextMelee = isNextMelee,
     })
 end
 
@@ -1401,13 +1415,14 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 if ShouldShowAmount(amount) then
                     local suf = ns.db.showMisses and GetCombatMitigationSuffix("BLOCK", true) or ""
                     ns:AddMessage({
-                        track    = "incoming",
-                        prefix   = "-",
-                        text     = ns:FormatNumber(amount),
-                        suffix   = suf,
-                        isSecret = isAmtSecret,
-                        color    = inColor,
-                        isCrit   = isCrit,
+                        track     = "incoming",
+                        prefix    = "-",
+                        text      = ns:FormatNumber(amount),
+                        rawAmount = amount,
+                        suffix    = suf,
+                        isSecret  = isAmtSecret,
+                        color     = inColor,
+                        isCrit    = isCrit,
                     })
                 elseif ns.db.showMisses then
                     local blockText = "< 格挡 >"
@@ -1432,13 +1447,14 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 if ShouldShowAmount(amount) then
                     local suf = ns.db.showMisses and GetCombatMitigationSuffix("RESIST", true) or ""
                     ns:AddMessage({
-                        track    = "incoming",
-                        prefix   = "-",
-                        text     = ns:FormatNumber(amount),
-                        suffix   = suf,
-                        isSecret = isAmtSecret,
-                        color    = inColor,
-                        isCrit   = isCrit,
+                        track     = "incoming",
+                        prefix    = "-",
+                        text      = ns:FormatNumber(amount),
+                        rawAmount = amount,
+                        suffix    = suf,
+                        isSecret  = isAmtSecret,
+                        color     = inColor,
+                        isCrit    = isCrit,
                     })
                 elseif ns.db.showMisses then
                     EmitCombatWord("incoming", "RESIST", GetIncomingActionOffset("RESIST"), 0.88)
@@ -1460,12 +1476,13 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 end
             elseif ShouldShowAmount(amount) then
                 ns:AddMessage({
-                    track    = "incoming",
-                    prefix   = "-",
-                    text     = ns:FormatNumber(amount),
-                    isSecret = isAmtSecret,
-                    color    = inColor,
-                    isCrit   = isCrit,
+                    track     = "incoming",
+                    prefix    = "-",
+                    text      = ns:FormatNumber(amount),
+                    rawAmount = amount,
+                    isSecret  = isAmtSecret,
+                    color     = inColor,
+                    isCrit    = isCrit,
                 })
             end
         elseif action == "HEAL" then
@@ -1686,6 +1703,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 ns:AddMessage({
                     track        = "outgoing",
                     text         = ns:FormatNumber(amount),
+                    rawAmount    = amount,
                     suffix       = outSuffix,
                     isSecret     = isAmtSecret,
                     color        = GetDamageColor(damageType, isCrit, isPet),

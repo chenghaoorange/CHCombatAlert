@@ -28,6 +28,46 @@ local ceilingHolder   = nil -- 最高弹出位置全局基准锚点（血条高�
 local ceilingGuide    = nil -- 解锁轨道时显示的可拖动“最高弹出位置上限”标尺线
 local ceilingDragging = false
 local lastCeilingY    = nil
+local zeroHideCurve   = nil -- WoW 12.x / Forever 原生 Step 透明度曲线（在 C++ 渲染层自动隐藏 Secret Value 0 伤害）
+local zeroCurveChecked = false
+
+-- 延迟探测并构建 0 伤害原生隐藏曲线（完全遵守 Secret Value 沙箱规则，绝不在 Lua 中比较秘密值！）
+local function GetZeroHideCurve()
+    if zeroCurveChecked then return zeroHideCurve end
+    zeroCurveChecked = true
+    if C_CurveUtil and C_CurveUtil.CreateCurve and Enum and Enum.LuaCurveType and Enum.LuaCurveType.Step then
+        local ok, curve = pcall(function()
+            local c = C_CurveUtil.CreateCurve()
+            c:SetType(Enum.LuaCurveType.Step)
+            c:AddPoint(0, 0)
+            c:AddPoint(0.5, 1)
+            return c
+        end)
+        if ok and curve then
+            zeroHideCurve = curve
+        end
+    end
+    return zeroHideCurve
+end
+
+-- 将 0 值原生透明度应用到子控件（父容器继续跑淡入淡出动画，互不干扰）
+local function ApplyZeroHideAlpha(item, rawAmount)
+    local alphaVal = 1
+    if rawAmount ~= nil and ns:IsSecret(rawAmount) then
+        local curve = GetZeroHideCurve()
+        if curve and curve.Evaluate then
+            local ok, res = pcall(curve.Evaluate, curve, rawAmount)
+            if ok and res ~= nil then
+                alphaVal = res
+            end
+        end
+    end
+    pcall(function()
+        item.text:SetAlpha(alphaVal)
+        item.icon:SetAlpha(alphaVal)
+        item.iconBorder:SetAlpha(alphaVal)
+    end)
+end
 
 local animFrame = CreateFrame("Frame", "CHCombatAlert_AnimFrame", UIParent)
 animFrame:Hide()
@@ -369,6 +409,9 @@ local function ReleaseItem(item)
     end
     item.icon:SetTexture(nil)
     item.text:SetText("")
+    item.text:SetAlpha(1)
+    item.icon:SetAlpha(1)
+    item.iconBorder:SetAlpha(1)
     item.isSecret = false
     item.isWord = false
     item.fontFlags = nil
@@ -1151,6 +1194,7 @@ function ns:AddMessage(opts)
     local face = ns.db.fontFace or STANDARD_TEXT_FONT
     item.text:SetFont(face, item.baseFontSize, flags)
     local estUnits = ApplyItemText(item.text, opts, item.isSecret)
+    ApplyZeroHideAlpha(item, opts.rawAmount)
 
     if trackKey == "incoming" then
         item.text:SetTextColor(r, g, b, a)
