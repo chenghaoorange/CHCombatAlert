@@ -1355,6 +1355,33 @@ local function ShouldShowAmount(amount)
     return type(amount) == "number" and amount > 0
 end
 
+local function GetIncomingDamageColor(damageType)
+    if ns.db and ns.db.showSchoolColors and (not ns:IsSecret(damageType)) and type(damageType) == "number" then
+        if damageType > 1 and ns.Colors.schools[damageType] then
+            return ns.Colors.schools[damageType]
+        end
+    end
+    return ns.Colors.incoming
+end
+
+-- 根据受击/输出事件 descriptor 生成紧凑的附加后缀（如 " (格挡 35)" / " (抵抗)" / " (吸收)"）
+local function GetCombatMitigationSuffix(flag, isPlayerIncoming)
+    if flag == "BLOCK" then
+        if isPlayerIncoming and GetShieldBlock then
+            local ok, sb = pcall(GetShieldBlock)
+            if ok and sb and not ns:IsSecret(sb) and type(sb) == "number" and sb > 0 then
+                return string.format(" (格挡 %d)", math.floor(sb + 0.5))
+            end
+        end
+        return " (格挡)"
+    elseif flag == "RESIST" then
+        return " (抵抗)"
+    elseif flag == "ABSORB" then
+        return " (吸收)"
+    end
+    return ""
+end
+
 -- 处理 UNIT_COMBAT 事件
 -- 参数: unitTarget, action, descriptor, amount, damageType
 local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
@@ -1366,21 +1393,30 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
     local isAmtSecret = ns:IsSecret(amount)
     local flag = (not ns:IsSecret(descriptor) and type(descriptor) == "string") and descriptor or ""
 
-    -- 1. 玩家自身受到的伤害 / 治疗 / 状态提示
+    -- 1. 玩家自身受到的伤害 / 治疗 / 状态提示（按伤害属性类型变换颜色 + 合并显示格挡/部分抵抗具体数值）
     if unitTarget == "player" then
         if action == "WOUND" then
+            local inColor = GetIncomingDamageColor(damageType)
             if flag == "BLOCK" then
-                -- 部分格挡/完全格挡：同时显示【格挡】和【实际伤害值】
-                -- 注：WoW Forever (16001) 受限 API 无法直接读取单次真实格挡抵消值，
-                -- 若玩家有非秘密值的面板格挡值（GetShieldBlock），附带显示供参考
-                local blockText = "< 格挡 >"
-                if unitTarget == "player" and GetShieldBlock then
-                    local ok, sb = pcall(GetShieldBlock)
-                    if ok and sb and not ns:IsSecret(sb) and type(sb) == "number" and sb > 0 then
-                        blockText = string.format("< 格挡 %d >", math.floor(sb + 0.5))
+                if ShouldShowAmount(amount) then
+                    local suf = ns.db.showMisses and GetCombatMitigationSuffix("BLOCK", true) or ""
+                    ns:AddMessage({
+                        track    = "incoming",
+                        prefix   = "-",
+                        text     = ns:FormatNumber(amount),
+                        suffix   = suf,
+                        isSecret = isAmtSecret,
+                        color    = inColor,
+                        isCrit   = isCrit,
+                    })
+                elseif ns.db.showMisses then
+                    local blockText = "< 格挡 >"
+                    if GetShieldBlock then
+                        local ok, sb = pcall(GetShieldBlock)
+                        if ok and sb and not ns:IsSecret(sb) and type(sb) == "number" and sb > 0 then
+                            blockText = string.format("< 格挡 %d >", math.floor(sb + 0.5))
+                        end
                     end
-                end
-                if ns.db.showMisses then
                     ns:AddMessage({
                         track     = "incoming",
                         text      = blockText,
@@ -1391,30 +1427,36 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         xOffset   = 0,
                     })
                 end
+            elseif flag == "RESIST" then
+                -- 部分抵抗：同一行清晰显示具体受击数值 + " (抵抗)"（兼容 Secret Value）；完全抵抗(非 Secret 且为 0)仅显示 < 抵抗 >
                 if ShouldShowAmount(amount) then
+                    local suf = ns.db.showMisses and GetCombatMitigationSuffix("RESIST", true) or ""
                     ns:AddMessage({
                         track    = "incoming",
                         prefix   = "-",
                         text     = ns:FormatNumber(amount),
+                        suffix   = suf,
                         isSecret = isAmtSecret,
-                        color    = ns.Colors.incoming,
+                        color    = inColor,
                         isCrit   = isCrit,
                     })
+                elseif ns.db.showMisses then
+                    EmitCombatWord("incoming", "RESIST", GetIncomingActionOffset("RESIST"), 0.88)
                 end
-            elseif (flag == "ABSORB" or flag == "RESIST") then
-                -- 修复完全吸收/完全抵抗时因 amount 为 Secret Value (0) 误打出红色 "-0" 的 Bug！
-                if ns.db.showMisses and not (flag == "ABSORB" and not ns.db.showAbsorbs) then
-                    EmitCombatWord("incoming", flag, GetIncomingActionOffset(flag), 0.88)
-                end
+            elseif flag == "ABSORB" then
                 if (not isAmtSecret) and type(amount) == "number" and amount > 0 then
+                    local suf = (ns.db.showMisses and ns.db.showAbsorbs) and GetCombatMitigationSuffix("ABSORB", true) or ""
                     ns:AddMessage({
                         track    = "incoming",
                         prefix   = "-",
                         text     = ns:FormatNumber(amount),
+                        suffix   = suf,
                         isSecret = false,
-                        color    = ns.Colors.incoming,
+                        color    = inColor,
                         isCrit   = isCrit,
                     })
+                elseif ns.db.showMisses and ns.db.showAbsorbs then
+                    EmitCombatWord("incoming", "ABSORB", GetIncomingActionOffset("ABSORB"), 0.88)
                 end
             elseif ShouldShowAmount(amount) then
                 ns:AddMessage({
@@ -1422,7 +1464,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     prefix   = "-",
                     text     = ns:FormatNumber(amount),
                     isSecret = isAmtSecret,
-                    color    = ns.Colors.incoming,
+                    color    = inColor,
                     isCrit   = isCrit,
                 })
             end
@@ -1636,9 +1678,15 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 end
                 lastOutgoingEmit = now
 
+                local outSuffix = ""
+                if ns.db.showMisses and (flag == "BLOCK" or flag == "RESIST" or (flag == "ABSORB" and ns.db.showAbsorbs)) then
+                    outSuffix = GetCombatMitigationSuffix(flag, false)
+                end
+
                 ns:AddMessage({
                     track        = "outgoing",
                     text         = ns:FormatNumber(amount),
+                    suffix       = outSuffix,
                     isSecret     = isAmtSecret,
                     color        = GetDamageColor(damageType, isCrit, isPet),
                     icon         = icon,
