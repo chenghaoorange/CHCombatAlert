@@ -1707,26 +1707,49 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     tostring(isCrit),
                     totalActiveSlots))
             elseif (flag == "ABSORB" or flag == "BLOCK" or flag == "RESIST") and ns.db.showMisses then
-                local hasOwnSpell = HasAnyPendingDirectSpell(now)
-                local hasAnySpell = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= SPELL_MATCH_WINDOW)
-                local hasOwnSwing = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW)
+                local isDmgTypeKnown = (not ns:IsSecret(damageType) and type(damageType) == "number")
+                local isSpellDmg     = isDmgTypeKnown and (damageType > 1)
+                local hasOwnSpell    = HasAnyPendingDirectSpell(now)
+                local hasAnySpell    = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= 1.20)
+                local hasOwnSwing    = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW and (not isSpellDmg))
                 local allowFlag = false
+                local matchedSpellId = nil
+                local fromSwing = false
+
                 if flag == "BLOCK" then
-                    allowFlag = hasOwnSwing and true or false
+                    if hasOwnSwing then allowFlag = true; fromSwing = true end
                 else
-                    allowFlag = (hasOwnSpell or hasAnySpell or hasOwnSwing or isChannelingDmg) and true or false
-                end
-                if not ns.db.filterOthers or allowFlag then
-                    if flag == "BLOCK" and hasOwnSwing then swingAvailable = false end
-                    local topDirectId = pendingDirectSpells[1] and pendingDirectSpells[1].spellId or nil
-                    -- 若这发在途直伤法术被完全抵抗/完全吸收，立即从直伤队列消费移除，绝不残留把后续 DoT 或队友伤害误弹成该技能！
-                    if flag ~= "BLOCK" and topDirectId and (not lastAnySpellCastId or lastAnySpellCastId == topDirectId) then
-                        table.remove(pendingDirectSpells, 1)
+                    if hasOwnSpell then
+                        local topId = pendingDirectSpells[1] and pendingDirectSpells[1].spellId or nil
+                        local topSchool = topId and GuessSpellSchool(topId) or nil
+                        if (not isDmgTypeKnown) or (topSchool == nil) or (topSchool == damageType) then
+                            allowFlag = true; matchedSpellId = topId
+                        end
                     end
-                    local wordIcon = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= SPELL_MATCH_WINDOW and ns:GetSpellIcon(lastAnySpellCastId))
-                        or (topDirectId and ns:GetSpellIcon(topDirectId))
-                        or (isChannelingDmg and channelSpellId and ns:GetSpellIcon(channelSpellId))
-                        or nil
+                    if (not allowFlag) and hasAnySpell then
+                        local anySchool = GuessSpellSchool(lastAnySpellCastId)
+                        if (not isDmgTypeKnown) or (anySchool == nil) or (anySchool == damageType) then
+                            allowFlag = true; matchedSpellId = lastAnySpellCastId
+                        end
+                    end
+                    if (not allowFlag) and isChannelingDmg and channelSpellId then
+                        local chSchool = GuessSpellSchool(channelSpellId)
+                        if (not isDmgTypeKnown) or (chSchool == nil) or (chSchool == damageType) then
+                            allowFlag = true; matchedSpellId = channelSpellId
+                        end
+                    end
+                    if (not allowFlag) and hasOwnSwing then
+                        allowFlag = true; fromSwing = true
+                    end
+                end
+
+                if not ns.db.filterOthers or allowFlag then
+                    if fromSwing and hasOwnSwing then swingAvailable = false end
+                    if matchedSpellId then
+                        if matchedSpellId == lastAnySpellCastId then lastAnySpellCastId = nil end
+                        if flag ~= "BLOCK" then CancelPendingDirectSpell(matchedSpellId) end
+                    end
+                    local wordIcon = (not fromSwing and matchedSpellId and ns:GetSpellIcon(matchedSpellId)) or nil
                     local isProminent = (flag == "RESIST")
                     EmitCombatWord(
                         "outgoing",
@@ -1741,25 +1764,58 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
         elseif ns.db.showMisses and (isTargetUnit or isTargetPlate) then
             local label = ACTION_LABELS[action]
             if label then
-                local hasOwnSpell = HasAnyPendingDirectSpell(now)
-                local hasAnySpell = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= SPELL_MATCH_WINDOW)
-                local hasOwnSwing = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW)
+                local isDmgTypeKnown = (not ns:IsSecret(damageType) and type(damageType) == "number")
+                local isSpellDmg     = isDmgTypeKnown and (damageType > 1)
+                local hasOwnSpell    = HasAnyPendingDirectSpell(now)
+                local hasAnySpell    = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= 1.20)
+                local hasOwnSwing    = (swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW and (not isSpellDmg))
                 -- 物理近战专属动作（躲闪/招架/格挡/偏斜）：仅玩家本人刚发起平砍时才显示，
                 -- 彻底过滤团本/队伍里其他近战玩家打出的躲闪/招架/格挡！
                 local isMeleeWord = (action == "DODGE" or action == "PARRY" or action == "BLOCK" or action == "DEFLECT")
-                local allowWord = isMeleeWord and hasOwnSwing or (hasOwnSpell or hasAnySpell or hasOwnSwing or isChannelingDmg)
-                if not ns.db.filterOthers or allowWord then
-                    if isMeleeWord and hasOwnSwing then swingAvailable = false end
-                    local topDirectId = pendingDirectSpells[1] and pendingDirectSpells[1].spellId or nil
-                    -- 若这发在途法术发生未命中/抵抗/免疫/反射，立即从直伤队列移除，杜绝 0.5s 后借用别的伤害弹假数字！
-                    if (not isMeleeWord) and topDirectId and (not lastAnySpellCastId or lastAnySpellCastId == topDirectId) then
-                        table.remove(pendingDirectSpells, 1)
+                local allowWord = false
+                local matchedSpellId = nil
+                local fromSwing = false
+
+                if isMeleeWord then
+                    if hasOwnSwing then
+                        allowWord = true
+                        fromSwing = true
                     end
-                    local wordIcon = (not isMeleeWord) and (
-                        (lastAnySpellCastId and (now - lastAnySpellCastTime) <= SPELL_MATCH_WINDOW and ns:GetSpellIcon(lastAnySpellCastId))
-                        or (topDirectId and ns:GetSpellIcon(topDirectId))
-                        or (isChannelingDmg and channelSpellId and ns:GetSpellIcon(channelSpellId))
-                    ) or nil
+                else
+                    -- 法术/通用动作（MISS/RESIST/IMMUNE/EVADE/REFLECT）：
+                    -- 严格校验属性系别 + 一次性消费，绝不把队伍里连续弹出的“免疫！/未命中！”贴上自己刚才按的技能图标！
+                    if hasOwnSpell then
+                        local topId = pendingDirectSpells[1] and pendingDirectSpells[1].spellId or nil
+                        local topSchool = topId and GuessSpellSchool(topId) or nil
+                        if (not isDmgTypeKnown) or (topSchool == nil) or (topSchool == damageType) then
+                            allowWord = true; matchedSpellId = topId
+                        end
+                    end
+                    if (not allowWord) and hasAnySpell then
+                        local anySchool = GuessSpellSchool(lastAnySpellCastId)
+                        if (not isDmgTypeKnown) or (anySchool == nil) or (anySchool == damageType) then
+                            allowWord = true; matchedSpellId = lastAnySpellCastId
+                        end
+                    end
+                    if (not allowWord) and isChannelingDmg and channelSpellId then
+                        local chSchool = GuessSpellSchool(channelSpellId)
+                        if (not isDmgTypeKnown) or (chSchool == nil) or (chSchool == damageType) then
+                            allowWord = true; matchedSpellId = channelSpellId
+                        end
+                    end
+                    if (not allowWord) and hasOwnSwing then
+                        allowWord = true
+                        fromSwing = true
+                    end
+                end
+
+                if not ns.db.filterOthers or allowWord then
+                    if fromSwing and hasOwnSwing then swingAvailable = false end
+                    if matchedSpellId then
+                        if matchedSpellId == lastAnySpellCastId then lastAnySpellCastId = nil end
+                        CancelPendingDirectSpell(matchedSpellId)
+                    end
+                    local wordIcon = (not isMeleeWord and not fromSwing and matchedSpellId and ns:GetSpellIcon(matchedSpellId)) or nil
                     local isProminent = (action == "MISS" or action == "RESIST" or action == "IMMUNE" or action == "EVADE" or action == "REFLECT")
                     EmitCombatWord(
                         "outgoing",

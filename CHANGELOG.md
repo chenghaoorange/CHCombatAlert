@@ -1,5 +1,13 @@
 # 更新日志 (Changelog)
 
+## v2.8.10 (2026-12-26)
+
+### 修复副本内队友触发的“免疫！/未命中！”被误判为自己并乱贴技能图标的 Bug
+- **根因**：此前 `lastAnySpellCastId` 在 `2.0s` 窗口内触发 `IMMUNE / MISS / RESIST` 后既未消费清空、也未校验 `damageType` 属性系别，且物理平砍 `hasOwnSwing` 会无条件放行魔法免疫，导致副本中队友连续打出的 `免疫！` / `未命中！` 全被误当成自己并硬贴上上一个按的技能图标。
+- **修复**（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）：
+  - **一次性消费 + 收紧窗口至 `1.20s`**：每次触发 `MISS / RESIST / IMMUNE / EVADE / REFLECT` 匹配后立即清空 `lastAnySpellCastId` 并移除对应在途直伤队列项，绝不连续吞入队友后续事件。
+  - **严格按 `damageType` 属性系别匹配**：魔法免疫/抵抗不再被物理平砍 `hasOwnSwing` 误放行；平砍触发的未命中/物理免疫不再乱贴法术技能图标；法术系别明确冲突时直接拦截丢弃。
+
 ## v2.8.9 (2026-12-26)
 
 ### 伤害文字合并显示格挡/部分抵抗具体数值 & 受击伤害按属性系别变色
