@@ -1,5 +1,15 @@
 # 更新日志 (Changelog)
 
+## v2.9.9 (2026-12-27)
+
+### 彻底根治 `CombatLog.lua` 触发 Lua 5.1 60 个 `upvalue` 上限导致整个战斗模块无法加载的致命 Bug
+- **根因（通过游戏内 `CombatLogFrame: false` 实锤定位）**：
+  - `v2.9.0` ~ `v2.9.5` 持续为 `CombatLog.lua` 新增功能状态后，`OnUnitCombat` 函数引用的外部 `local` 变量（upvalue）达到 **63 个**，突破了 WoW Lua 5.1 虚拟机 **`limit is 60`** 的硬性编译上限。
+  - 导致整个 `CombatLog.lua` 在客户端加载阶段直接编译失败（`CHCombatAlert_CombatLogFrame == nil`），所有打怪伤害、DoT、平砍与 `/chct debug` 日志均无法触发（而独立在 `Engine.lua` 中的 `/chct test` 演示正常）。
+- **彻底根治（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）**：
+  - 将 27 个战斗运行时状态变量统一收拢进模块级状态表 `local ST = { ... }`，`OnUnitCombat` 的 upvalue 数量从 **63 暴降至 37**（预留 23 个安全余量），`eventFrame:OnEvent` 从 **50 降至 30**。
+  - 新增全仓 **Lua 5.1 硬性静态门禁检查**（顶层 `local <= 180`，单函数 `upvalue <= 50`），永久杜绝此类真机编译上限故障。
+
 ## v2.9.8 (2026-12-27)
 
 ### 加固跨单位去重 Secret 比较并增强诊断可见性

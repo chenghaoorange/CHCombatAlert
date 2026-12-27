@@ -5,6 +5,36 @@
 
 local _, ns = ...
 
+local ST = {
+    burstHitUnits             = {},
+    channelSpellId            = nil,
+    isChannelingDmg           = false,
+    lastAnySpellCastId        = nil,
+    lastAnySpellCastTime      = 0,
+    lastAoEPassTime           = 0,
+    lastConfirmedMeleeAt      = 0,
+    lastConsumedNextMeleeAt   = 0,
+    lastEmittedSwingAt        = 0,
+    lastEmittedSwingItem      = nil,
+    lastHealSpellId           = nil,
+    lastHealSpellTime         = 0,
+    lastOutgoingEmit          = 0,
+    lastPetSpellId            = nil,
+    lastPetSpellTime          = 0,
+    lastPlayerHitTakenAt      = 0,
+    lastSelfLeechHealTime     = 0,
+    lastSpellBurstId          = nil,
+    lastSpellBurstTime        = 0,
+    lastTargetHitCrit         = nil,
+    lastTargetHitDmgType      = nil,
+    lastTargetHitTime         = 0,
+    lastTargetHitUnit         = "",
+    meleeProcQuotaLeft        = 0,
+    nextMainSwingReadyAt      = 0,
+    queuedNextMeleeGraceUntil = 0,
+    queuedNextMeleeId         = nil,
+}
+
 local eventFrame = CreateFrame("Frame", "CHCombatAlert_CombatLogFrame")
 
 local function Dbg(msg)
@@ -32,44 +62,18 @@ local pendingDirectSpells = {}   -- FIFO 队列：{ spellId, castAt, expiresAt, 
 local recentSentTargets   = {}   -- 记录 UNIT_SPELLCAST_SENT 的施法目标名：{ [spellId] = { target, time } }，用于瞬秒拦截对自身释放的增益/饰品/药水！
 local spellProfileCache   = {}   -- 法术伤害语义缓存：{ [spellId] = { hasDamage, isPeriodic, isPureDot } }
 local scanTooltip         = nil  -- 延迟创建的隐藏法术说明扫描器
-local lastAnySpellCastId = nil   -- 包含纯 DoT 与元素诅咒/恐惧等所有敌对法术，仅用于准确识别并显示“未命中/抵抗/免疫！”与对应技能图标
-local lastAnySpellCastTime = 0
-local lastHealSpellId = nil
-local lastHealSpellTime = 0
-local lastPetSpellId = nil
-local lastPetSpellTime = 0
 local nextPetSwingReadyAt = 0    -- 宠物近战平砍独立节拍配额计时器
 local lastSwingTime = 0
 local swingAvailable = false     -- 兼容单次挥击标记
 local isAutoAttacking = false    -- 原生 PLAYER_ENTER_COMBAT / PLAYER_LEAVE_COMBAT 实时追踪玩家近战自动攻击开关！
-local nextMainSwingReadyAt = 0   -- 主手自动攻击冷却就绪时刻（基于 UnitAttackSpeed 动态计算）
 local nextOffSwingReadyAt  = 0   -- 双持副手自动攻击冷却就绪时刻
-local lastConfirmedMeleeAt = 0   -- 最近一次确认命中玩家近战攻击的时刻（用于 0.16s 内精准放行圣印/火舌/风怒/速效药膏伴生附伤！）
-local meleeProcQuotaLeft   = 0   -- 单次挥刀剩余伴生附伤配额
 local lastTargetChangeTime = 0
 local lastCombatStartTime = 0
-local lastTargetHitTime = 0 -- 仅用于当前 target 与指向它的 nameplateN 之间的同帧镜像去重
-local lastTargetHitUnit = ""
-local lastTargetHitDmgType = nil
-local lastTargetHitCrit = nil
-local lastSpellBurstId = nil    -- 仅 AoE 技能开启图标共享，防止单体技能（如重击）在多只怪上重复贴图标
-local lastSpellBurstTime = 0
-local lastAoEPassTime = 0       -- 极短 0.20s 同帧多目标放行窗（避免任何群体技能漏掉第 2、3 只怪）
-local burstHitUnits = {}        -- 记录本波 AoE 已经消费过该技能图标的单位，防止同一只怪重复贴出多个相同图标！
-local lastOutgoingEmit = 0      -- 仅用于未开启过滤时的兜底节流
 local AOE_BURST_WINDOW = 0.50   -- 同一波 AoE 伤害在 0.50s 内到达时，每只怪各复用 1 次该技能图标
 local SPELL_MATCH_WINDOW = 2.00 -- 瞬发/有前摇/远程飞行弹道技能匹配窗口（秒，兼容 36 码暗影箭/火球/灵魂之火）
 local SWING_MATCH_WINDOW = 1.40 -- 玩家平砍匹配窗口（秒，兼容熊形态等事件延迟）
 local NEXT_MELEE_POST_WINDOW = 0.45 -- On-Next-Swing 技能挥出触发 SUCCEEDED 后的紧凑同帧结算窗（绝不挂留 3 秒误吸后续 0 伤害！）
 local DOT_ACTIVE_WINDOW  = 34.0 -- 活跃 DoT 槽位跟踪有效期（秒，完整覆盖痛苦灾祸/生命虹吸/腐蚀术等 24-30s 持续时间）
-local queuedNextMeleeId          = nil -- 通过 CURRENT_SPELL_CAST_CHANGED + IsCurrentSpell 实时锁定的排队中“下一次近战技能”（槌击/英勇打击/顺劈斩/猛禽一击）
-local queuedNextMeleeGraceUntil  = 0   -- 排队技能挥出瞬间的结算宽限截止时刻
-local lastConsumedNextMeleeAt    = 0   -- 最近一次通过物理伤害消费掉排队槌击/英勇打击的时刻（拦截同帧后到的 SUCCEEDED 再次入队制造幽灵 0！）
-local lastEmittedSwingItem       = nil -- 最近一次主目标普通平砍漂浮条目（供同帧后到的槌击 SUCCEEDED 瞬间热升级图标！）
-local lastEmittedSwingAt         = 0
-local isChannelingDmg    = false -- 是否正在引导伤害技能（服务器 CHANNEL_START 确认，STOP 立即清零）
-local channelSpellId     = nil
-local lastSelfLeechHealTime = 0  -- 最近一次收到自身吸血回血（HEAL）的时间戳，用于精准锁定生命虹吸/吸取生命那一跳！
 local knownDotTargets    = {}   -- 按 UnitGUID 精确记录每只怪身上的【每技能独立跳字槽位】：{ expiresAt, dots = { [spellId] = slot } }
 local activeTargetDots   = {}   -- 当前目标（target / 对应 nameplate）的实时槽位表（有 GUID 时与 knownDotTargets[guid].dots 共享同一引用！）
 
@@ -165,13 +169,13 @@ end
 
 -- 检查或消费玩家一次真实的近战平砍配额（支持主副手双持独立节拍，彻底解决猫德/盗贼/狂暴战/惩戒骑不抗怪时白字平砍全漏显，以及熊T抗怪时误放行队友白字的问题！）
 local function CheckPlayerAutoSwingReady(now)
-    if isChannelingDmg then return false end
+    if ST.isChannelingDmg then return false end
     if swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW then
         return true
     end
     if not IsPlayerMeleeSwingActive(now) then return false end
     local _, ohSpeed = SafeGetPlayerSwingSpeeds()
-    if now >= nextMainSwingReadyAt then return true end
+    if now >= ST.nextMainSwingReadyAt then return true end
     if ohSpeed and now >= nextOffSwingReadyAt then return true end
     return false
 end
@@ -182,13 +186,13 @@ local function ConsumePlayerAutoSwing(now)
     end
     local mhSpeed, ohSpeed = SafeGetPlayerSwingSpeeds()
     local mhCd = math.max(0.45, mhSpeed * 0.72)
-    if now >= nextMainSwingReadyAt or (not ohSpeed) then
-        nextMainSwingReadyAt = now + mhCd
+    if now >= ST.nextMainSwingReadyAt or (not ohSpeed) then
+        ST.nextMainSwingReadyAt = now + mhCd
     elseif ohSpeed and now >= nextOffSwingReadyAt then
         nextOffSwingReadyAt = now + math.max(0.40, ohSpeed * 0.70)
     end
-    lastConfirmedMeleeAt = now
-    meleeProcQuotaLeft = 2
+    ST.lastConfirmedMeleeAt = now
+    ST.meleeProcQuotaLeft = 2
 end
 
 -- 扫描玩家身上激活的圣印/武器附伤光环图标（用于圣骑士圣印神圣附伤、萨满火舌/冰封/风怒、盗贼速效药膏伴生显示真实图标！）
@@ -225,13 +229,13 @@ end
 
 -- 尝试匹配玩家近战挥击同帧（0.15s 内）触发的武器附伤（圣骑士圣印神圣伤害、萨满火舌/冰封/风怒、盗贼速效毒药自然伤害）
 local function TryConsumeMeleeProcCompanion(damageType, isDmgTypeKnown, now)
-    if meleeProcQuotaLeft <= 0 or (now - lastConfirmedMeleeAt) > 0.15 then
+    if ST.meleeProcQuotaLeft <= 0 or (now - ST.lastConfirmedMeleeAt) > 0.15 then
         return false, nil
     end
     if not isDmgTypeKnown then return false, nil end
     local procIcon = MatchActiveMeleeProcIcon(damageType)
     if procIcon then
-        meleeProcQuotaLeft = meleeProcQuotaLeft - 1
+        ST.meleeProcQuotaLeft = ST.meleeProcQuotaLeft - 1
         return true, procIcon
     end
     -- 盗贼速效/致伤药膏（自然 8）或萨满风怒武器同帧连击（物理 1）
@@ -239,13 +243,13 @@ local function TryConsumeMeleeProcCompanion(damageType, isDmgTypeKnown, now)
         local ok, _, cls = pcall(UnitClass, "player")
         if ok and not ns:IsSecret(cls) then
             if cls == "ROGUE" and damageType == 8 then
-                meleeProcQuotaLeft = meleeProcQuotaLeft - 1
+                ST.meleeProcQuotaLeft = ST.meleeProcQuotaLeft - 1
                 return true, "Interface\\Icons\\Ability_Poisons"
             elseif cls == "SHAMAN" and (damageType == 1 or damageType == 4 or damageType == 16) then
-                meleeProcQuotaLeft = meleeProcQuotaLeft - 1
+                ST.meleeProcQuotaLeft = ST.meleeProcQuotaLeft - 1
                 return true, ns:GetAutoAttackIcon()
             elseif cls == "PALADIN" and damageType == 2 then
-                meleeProcQuotaLeft = meleeProcQuotaLeft - 1
+                ST.meleeProcQuotaLeft = ST.meleeProcQuotaLeft - 1
                 return true, "Interface\\Icons\\Ability_ThunderBolt"
             end
         end
@@ -303,7 +307,6 @@ end
 local activeHoTs = {}
 -- 活跃被动反伤 / 护盾光环缓存（随 ScanPlayerHoTs 同步维护，零战斗循环开销！）
 local activeReflectAuras = {} -- [school] = { icon, name, lastFiredAt }
-local lastPlayerHitTakenAt = 0
 
 local REFLECT_AURA_RULES = {
     { kw = "荆棘术",         en = "Thorns",             school = 8  }, -- 德鲁伊荆棘术（自然）
@@ -331,7 +334,7 @@ end
 
 -- 当玩家刚受到伤害后的 0.35s 内，检查是否可匹配身上激活的反伤光环（解决荆棘术/惩罚光环/盾刺/闪电之盾漏显）
 local function TryConsumeReflectAura(damageType, isDmgTypeKnown, now)
-    if (now - lastPlayerHitTakenAt) > 0.35 then return false, nil end
+    if (now - ST.lastPlayerHitTakenAt) > 0.35 then return false, nil end
     if not isDmgTypeKnown then return false, nil end
     local info = activeReflectAuras[damageType]
     if info and (now - (info.lastFiredAt or 0)) >= 0.25 then
@@ -573,9 +576,9 @@ end
 -- 安全的法术图标兜底解析（仅用于未开启 filterOthers 时的回退）
 local function ResolveOutgoingIcon(isPet)
     local now = GetTime()
-    if isPet and lastPetSpellId and (now - lastPetSpellTime) <= SPELL_MATCH_WINDOW then
-        local icon = ns:GetSpellIcon(lastPetSpellId)
-        lastPetSpellId = nil
+    if isPet and ST.lastPetSpellId and (now - ST.lastPetSpellTime) <= SPELL_MATCH_WINDOW then
+        local icon = ns:GetSpellIcon(ST.lastPetSpellId)
+        ST.lastPetSpellId = nil
         return icon
     end
     for i = 1, #pendingDirectSpells do
@@ -1328,31 +1331,31 @@ local function PollQueuedNextMeleeSpell(now)
         local sid = ids[i]
         local ok, cur = pcall(IsCurrentSpell, sid)
         if ok and (not ns:IsSecret(cur)) and cur == true then
-            queuedNextMeleeId = sid
-            queuedNextMeleeGraceUntil = now + 3.60
+            ST.queuedNextMeleeId = sid
+            ST.queuedNextMeleeGraceUntil = now + 3.60
             return
         end
     end
     -- 若刚才排队的技能突然不再点亮（挥刀结算瞬间或手动取消），仅保留 0.14s 接住同帧物理伤害，绝不长期残留！
-    if queuedNextMeleeId and queuedNextMeleeGraceUntil > (now + 0.14) then
-        queuedNextMeleeGraceUntil = now + 0.14
+    if ST.queuedNextMeleeId and ST.queuedNextMeleeGraceUntil > (now + 0.14) then
+        ST.queuedNextMeleeGraceUntil = now + 0.14
     end
 end
 
 local function TryConsumeQueuedNextMelee(isSameTarget, isPhysicalDmg, now)
     PollQueuedNextMeleeSpell(now)
-    if not (isSameTarget and isPhysicalDmg and queuedNextMeleeId) then
+    if not (isSameTarget and isPhysicalDmg and ST.queuedNextMeleeId) then
         return nil
     end
-    if now <= queuedNextMeleeGraceUntil then
-        local sid = queuedNextMeleeId
-        queuedNextMeleeId = nil
-        queuedNextMeleeGraceUntil = 0
-        lastConsumedNextMeleeAt = now
+    if now <= ST.queuedNextMeleeGraceUntil then
+        local sid = ST.queuedNextMeleeId
+        ST.queuedNextMeleeId = nil
+        ST.queuedNextMeleeGraceUntil = 0
+        ST.lastConsumedNextMeleeAt = now
         return sid
     end
-    queuedNextMeleeId = nil
-    queuedNextMeleeGraceUntil = 0
+    ST.queuedNextMeleeId = nil
+    ST.queuedNextMeleeGraceUntil = 0
     return nil
 end
 
@@ -1724,10 +1727,10 @@ end
 
 -- 从当前活跃吸血技能（吸取生命引导 / 生命虹吸 / 噬灵瘟疫）中匹配真实吸血回血图标，告别违和的默认绿叶图标！
 local function PickActiveLeechIcon(now)
-    if isChannelingDmg and channelSpellId then
-        local cname = ns:GetSpellName(channelSpellId)
+    if ST.isChannelingDmg and ST.channelSpellId then
+        local cname = ns:GetSpellName(ST.channelSpellId)
         if MatchKeywords(cname, LEECH_DOT_KEYWORDS) then
-            return ns:GetSpellIcon(channelSpellId)
+            return ns:GetSpellIcon(ST.channelSpellId)
         end
     end
     local bestIcon = nil
@@ -1766,7 +1769,7 @@ local function ConsumeReadyDotSlot(unit, isSameAsTarget, damageType, isDmgTypeKn
     local dotsMap = GetUnitDotsMap(unit, isSameAsTarget, now)
     if not dotsMap then return nil end
 
-    local recentLeechHeal = ((now - lastSelfLeechHealTime) <= 0.10)
+    local recentLeechHeal = ((now - ST.lastSelfLeechHealTime) <= 0.10)
     local missingHp = nil
     local bestSlot = nil
     local bestScore = -999
@@ -1834,7 +1837,7 @@ local function ConsumeReadyDotSlot(unit, isSameAsTarget, damageType, isDmgTypeKn
         bestSlot.lastTrueTickAt = now
         bestSlot.nextReadyAt = now + bestSlot.tickPeriod
         if bestSlot.isLeech and recentLeechHeal then
-            lastSelfLeechHealTime = 0 -- 消费本次双生回血信号
+            ST.lastSelfLeechHealTime = 0 -- 消费本次双生回血信号
         end
         return bestSlot
     end
@@ -1926,7 +1929,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
     -- 1. 玩家自身受到的伤害 / 治疗 / 状态提示（按伤害属性类型变换颜色 + 合并显示格挡/部分抵抗具体数值）
     if unitTarget == "player" then
         if action == "WOUND" then
-            lastPlayerHitTakenAt = GetTime()
+            ST.lastPlayerHitTakenAt = GetTime()
             local inColor = GetIncomingDamageColor(damageType)
             if flag == "BLOCK" then
                 if ShouldShowAmount(amount) then
@@ -2007,13 +2010,13 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local healIcon = nil
                 local now = GetTime()
                 -- 记录自身非直接施法的吸血回血时间戳，供同帧生命虹吸/吸取生命精准对号入座！
-                if not (lastHealSpellId and (now - lastHealSpellTime) <= 0.8) then
-                    lastSelfLeechHealTime = now
+                if not (ST.lastHealSpellId and (now - ST.lastHealSpellTime) <= 0.8) then
+                    ST.lastSelfLeechHealTime = now
                 end
                 -- 1. 优先匹配刚刚直接施放的治疗技能/治疗石/药水（一次性消费，防止下一跳也套用同一个图标）
-                if lastHealSpellId and (now - lastHealSpellTime) <= 0.8 then
-                    healIcon = ns:GetSpellIcon(lastHealSpellId)
-                    lastHealSpellId = nil
+                if ST.lastHealSpellId and (now - ST.lastHealSpellTime) <= 0.8 then
+                    healIcon = ns:GetSpellIcon(ST.lastHealSpellId)
+                    ST.lastHealSpellId = nil
                 else
                     -- 2. 匹配玩家身上的活跃 HoT 光环（回春/愈合/恢复等）或活跃吸血技能（吸取生命/生命虹吸/噬灵瘟疫）真实图标；
                     -- 未知零散被动回血（如魔甲术）保持纯数字无假图标，清爽不违和！
@@ -2079,15 +2082,15 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local isSpellDmg     = isDmgTypeKnown and (damageType > 1)
 
                 PollQueuedNextMeleeSpell(now)
-                local hasQueuedNextMelee = (isSameTarget and isPhysicalDmg and queuedNextMeleeId ~= nil and now <= queuedNextMeleeGraceUntil)
+                local hasQueuedNextMelee = (isSameTarget and isPhysicalDmg and ST.queuedNextMeleeId ~= nil and now <= ST.queuedNextMeleeGraceUntil)
                 local hasPendingDirect = HasAnyPendingDirectSpell(now) or hasQueuedNextMelee
-                local hasOwnBurst      = (lastSpellBurstId and (now - lastSpellBurstTime) <= AOE_BURST_WINDOW)
-                local hasAoEPass       = (now - lastAoEPassTime) <= 0.20
+                local hasOwnBurst      = (ST.lastSpellBurstId and (now - ST.lastSpellBurstTime) <= AOE_BURST_WINDOW)
+                local hasAoEPass       = (now - ST.lastAoEPassTime) <= 0.20
                 -- 物理平砍：基于真实 PLAYER_ENTER_COMBAT + 主副手攻速配额器（仅能匹配当前目标物理伤害，且引导法术期间不触发）
                 local hasOwnSwing      = (isSameTarget and (not isSpellDmg) and CheckPlayerAutoSwingReady(now))
-                local hasOwnPet        = (ns.db.showPetDamage and ((lastPetSpellId and (now - lastPetSpellTime) <= SPELL_MATCH_WINDOW) or isPhysicalDmg))
+                local hasOwnPet        = (ns.db.showPetDamage and ((ST.lastPetSpellId and (now - ST.lastPetSpellTime) <= SPELL_MATCH_WINDOW) or isPhysicalDmg))
                 local hasReadyDotSlot, hasCompatibleDotSlot, totalActiveSlots = InspectUnitDotSlots(unitTarget, isSameTarget, damageType, isDmgTypeKnown, isPhysicalDmg, isCrit, now)
-                local hasMeleeProc     = (isSameTarget and meleeProcQuotaLeft > 0 and (now - lastConfirmedMeleeAt) <= 0.15)
+                local hasMeleeProc     = (isSameTarget and ST.meleeProcQuotaLeft > 0 and (now - ST.lastConfirmedMeleeAt) <= 0.15)
 
                 local hasAnyCandidate = hasPendingDirect or hasOwnBurst or hasAoEPass or hasOwnSwing or hasOwnPet or hasReadyDotSlot or hasMeleeProc
 
@@ -2098,11 +2101,11 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 -- 仅对“target 与指向同一只怪的 nameplateN 传来的同系同暴击镜像事件”做 0.035s 跨单位去重，
                 -- 绝不误杀同帧到达的不同系别跳字，也绝不让被丢弃的路人伤害污染去重器！
                 if isSameTarget then
-                    local sameDmgType = (not ns:IsSecret(lastTargetHitDmgType)) and (not ns:IsSecret(damageType)) and (lastTargetHitDmgType == damageType)
-                    if lastTargetHitUnit ~= unitTarget
-                        and (now - lastTargetHitTime) < 0.035
+                    local sameDmgType = (not ns:IsSecret(ST.lastTargetHitDmgType)) and (not ns:IsSecret(damageType)) and (ST.lastTargetHitDmgType == damageType)
+                    if ST.lastTargetHitUnit ~= unitTarget
+                        and (now - ST.lastTargetHitTime) < 0.035
                         and sameDmgType
-                        and lastTargetHitCrit == isCrit
+                        and ST.lastTargetHitCrit == isCrit
                     then
                         return
                     end
@@ -2111,7 +2114,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 -- 用统一 unitKey（target 与指向它的 nameplateN 视为同一只怪）
                 local unitKey = isSameTarget and "TARGET" or unitTarget
                 local tankingTarget = isSameTarget and SafeUnitCheck(UnitIsUnit, "targettarget", "player")
-                local matchedBurst = hasOwnBurst and (not burstHitUnits[unitKey])
+                local matchedBurst = hasOwnBurst and (not ST.burstHitUnits[unitKey])
 
                 local icon, isPet, fontScale, iconScale, isDotTick, isStream, alphaMult = ns:GetAutoAttackIcon(), false, 1.0, 1.0, false, false, 1.0
                 local matchTag = "FALLBACK"
@@ -2124,33 +2127,33 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     icon = ns:GetSpellIcon(queuedMeleeSid) or icon
                     ConsumePlayerAutoSwing(now)
                     if IsAoESpell(queuedMeleeSid) then
-                        lastSpellBurstId = queuedMeleeSid
-                        lastSpellBurstTime = now
-                        lastAoEPassTime = now
-                        burstHitUnits = { [unitKey] = true }
+                        ST.lastSpellBurstId = queuedMeleeSid
+                        ST.lastSpellBurstTime = now
+                        ST.lastAoEPassTime = now
+                        ST.burstHitUnits = { [unitKey] = true }
                     end
                     matchTag = "QUEUED_MELEE:" .. tostring(queuedMeleeSid)
                 elseif directEntry then
                     -- 1. 匹配直伤技能队列（含弹道最小飞行延迟保护 + 法术系别校验，绝不让刚跳的 DoT 抢走飞行中的暗影箭！）
                     icon = ns:GetSpellIcon(directEntry.spellId) or icon
                     if directEntry.isNextMelee then
-                        lastConsumedNextMeleeAt = now
+                        ST.lastConsumedNextMeleeAt = now
                         ConsumePlayerAutoSwing(now)
                     elseif isPhysicalDmg then
-                        lastConfirmedMeleeAt = now
-                        meleeProcQuotaLeft = 2
+                        ST.lastConfirmedMeleeAt = now
+                        ST.meleeProcQuotaLeft = 2
                     end
                     if directEntry.isAoE then
-                        lastSpellBurstId = directEntry.spellId
-                        lastSpellBurstTime = now
-                        lastAoEPassTime = now
-                        burstHitUnits = { [unitKey] = true }
+                        ST.lastSpellBurstId = directEntry.spellId
+                        ST.lastSpellBurstTime = now
+                        ST.lastAoEPassTime = now
+                        ST.burstHitUnits = { [unitKey] = true }
                     end
                     matchTag = "DIRECT:" .. tostring(directEntry.spellId)
                 elseif matchedBurst then
                     -- 2. 同波 AoE 的第 2、3... 只不同怪各贴 1 次该技能图标
-                    icon = ns:GetSpellIcon(lastSpellBurstId) or icon
-                    burstHitUnits[unitKey] = true
+                    icon = ns:GetSpellIcon(ST.lastSpellBurstId) or icon
+                    ST.burstHitUnits[unitKey] = true
                     matchTag = "AOE_BURST"
                 else
                     -- 3. 每技能独立跳字槽位调度器（DoT + 读条引导技能如折磨）：
@@ -2195,22 +2198,22 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         iconScale = 0.84
                         alphaMult = isCrit and 1.00 or 0.92
                         matchTag = "SWING"
-                    elseif ns.db.showPetDamage and lastPetSpellId and (now - lastPetSpellTime) <= SPELL_MATCH_WINDOW then
+                    elseif ns.db.showPetDamage and ST.lastPetSpellId and (now - ST.lastPetSpellTime) <= SPELL_MATCH_WINDOW then
                         -- 5. 宠物主动技能伤害
-                        icon = ns:GetSpellIcon(lastPetSpellId) or icon
-                        lastPetSpellId = nil
+                        icon = ns:GetSpellIcon(ST.lastPetSpellId) or icon
+                        ST.lastPetSpellId = nil
                         isPet = true
                         isStream = true
                         fontScale = 0.82
                         iconScale = 0.86
                         alphaMult = 0.92
                         matchTag = "PET_SPELL"
-                    elseif hasAoEPass and (not burstHitUnits[unitKey]) then
+                    elseif hasAoEPass and (not ST.burstHitUnits[unitKey]) then
                         -- 6. AoE 同帧副目标兜底
-                        icon = (lastSpellBurstId and ns:GetSpellIcon(lastSpellBurstId)) or ns:GetAutoAttackIcon()
-                        burstHitUnits[unitKey] = true
+                        icon = (ST.lastSpellBurstId and ns:GetSpellIcon(ST.lastSpellBurstId)) or ns:GetAutoAttackIcon()
+                        ST.burstHitUnits[unitKey] = true
                         matchTag = "AOE_PASS"
-                    elseif tankingTarget == true and isPhysicalDmg and (not isChannelingDmg) and (now >= nextMainSwingReadyAt) then
+                    elseif tankingTarget == true and isPhysicalDmg and (not ST.isChannelingDmg) and (now >= ST.nextMainSwingReadyAt) then
                         -- 7. 近战/熊T 贴脸抗怪时的物理普攻兜底（同样受攻速冷却配额约束，彻底拦截近战队友白字刷屏！）
                         icon = ns:GetAutoAttackIcon()
                         ConsumePlayerAutoSwing(now)
@@ -2255,10 +2258,10 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                                 ns:IsSecret(damageType) and "SECRET" or tostring(damageType),
                                 totalActiveSlots,
                                 tostring(hasCompatibleDotSlot),
-                                tostring(isChannelingDmg)))
+                                tostring(ST.isChannelingDmg)))
                             return
                         else
-                            if (now - lastOutgoingEmit) < 0.04 then
+                            if (now - ST.lastOutgoingEmit) < 0.04 then
                                 return
                             end
                             icon = ResolveOutgoingIcon(false)
@@ -2273,12 +2276,12 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
 
                 -- 仅在确认放行本人伤害时更新跨单位镜像去重戳
                 if isSameTarget then
-                    lastTargetHitTime = now
-                    lastTargetHitUnit = unitTarget
-                    lastTargetHitDmgType = (not ns:IsSecret(damageType)) and damageType or nil
-                    lastTargetHitCrit = isCrit
+                    ST.lastTargetHitTime = now
+                    ST.lastTargetHitUnit = unitTarget
+                    ST.lastTargetHitDmgType = (not ns:IsSecret(damageType)) and damageType or nil
+                    ST.lastTargetHitCrit = isCrit
                 end
-                lastOutgoingEmit = now
+                ST.lastOutgoingEmit = now
 
                 local outSuffix = ""
                 if ns.db.showMisses and (flag == "BLOCK" or flag == "RESIST" or (flag == "ABSORB" and ns.db.showAbsorbs)) then
@@ -2303,8 +2306,8 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     isMainTarget = isSameTarget and true or false,
                 })
                 if isPlainSwingEmit and emittedItem then
-                    lastEmittedSwingItem = emittedItem
-                    lastEmittedSwingAt = now
+                    ST.lastEmittedSwingItem = emittedItem
+                    ST.lastEmittedSwingAt = now
                 end
                 Dbg(string.format("EMIT[%s] unit=%s dt=%s icon=%s crit=%s slots=%d",
                     matchTag,
@@ -2317,8 +2320,8 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local isDmgTypeKnown = (not ns:IsSecret(damageType) and type(damageType) == "number")
                 local isPhysicalDmg  = isDmgTypeKnown and (damageType == 1)
                 local hasOwnSpell    = HasAnyPendingDirectSpell(now)
-                local anyWindow      = GetSpellMissMatchWindow(lastAnySpellCastId)
-                local hasAnySpell    = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= anyWindow)
+                local anyWindow      = GetSpellMissMatchWindow(ST.lastAnySpellCastId)
+                local hasAnySpell    = (ST.lastAnySpellCastId and (now - ST.lastAnySpellCastTime) <= anyWindow)
                 local hasOwnSwing    = (isPhysicalDmg and CheckPlayerAutoSwingReady(now))
                 local allowFlag = false
                 local matchedSpellId = nil
@@ -2335,15 +2338,15 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         end
                     end
                     if (not allowFlag) and hasAnySpell then
-                        local anySchool = GuessSpellSchool(lastAnySpellCastId)
+                        local anySchool = GuessSpellSchool(ST.lastAnySpellCastId)
                         if (not isDmgTypeKnown) or (anySchool == nil) or (anySchool == damageType) then
-                            allowFlag = true; matchedSpellId = lastAnySpellCastId
+                            allowFlag = true; matchedSpellId = ST.lastAnySpellCastId
                         end
                     end
-                    if (not allowFlag) and isChannelingDmg and channelSpellId then
-                        local chSchool = GuessSpellSchool(channelSpellId)
+                    if (not allowFlag) and ST.isChannelingDmg and ST.channelSpellId then
+                        local chSchool = GuessSpellSchool(ST.channelSpellId)
                         if (not isDmgTypeKnown) or (chSchool == nil) or (chSchool == damageType) then
-                            allowFlag = true; matchedSpellId = channelSpellId
+                            allowFlag = true; matchedSpellId = ST.channelSpellId
                         end
                     end
                     if (not allowFlag) and flag ~= "RESIST" and hasOwnSwing then
@@ -2354,7 +2357,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 if not ns.db.filterOthers or allowFlag then
                     if fromSwing and hasOwnSwing then ConsumePlayerAutoSwing(now) end
                     if matchedSpellId then
-                        if matchedSpellId == lastAnySpellCastId then lastAnySpellCastId = nil end
+                        if matchedSpellId == ST.lastAnySpellCastId then ST.lastAnySpellCastId = nil end
                         if flag ~= "BLOCK" then CancelPendingDirectSpell(matchedSpellId) end
                     end
                     local wordIcon = (not fromSwing and matchedSpellId and ns:GetSpellIcon(matchedSpellId)) or nil
@@ -2378,15 +2381,15 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local isPhysicalDmg  = isDmgTypeKnown and (damageType == 1)
                 local isSpellDmg     = isDmgTypeKnown and (damageType > 1)
                 local hasOwnSpell    = HasAnyPendingDirectSpell(now)
-                local hasOwnBurst    = (lastSpellBurstId and (now - lastSpellBurstTime) <= AOE_BURST_WINDOW)
-                local anyWindow      = GetSpellMissMatchWindow(lastAnySpellCastId)
-                local hasAnySpell    = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= anyWindow)
+                local hasOwnBurst    = (ST.lastSpellBurstId and (now - ST.lastSpellBurstTime) <= AOE_BURST_WINDOW)
+                local anyWindow      = GetSpellMissMatchWindow(ST.lastAnySpellCastId)
+                local hasAnySpell    = (ST.lastAnySpellCastId and (now - ST.lastAnySpellCastTime) <= anyWindow)
                 local hasOwnSwing    = ((not isSpellDmg) and CheckPlayerAutoSwingReady(now))
                 -- 副目标（非当前 target）：仅在 AoE 技能波次内或单人独占战斗下才放行异常提示，且不误消费主目标单体队列！
                 if not isSameTarget then
                     local allowOffTarget = hasOwnBurst or IsSoloExclusiveTarget(unitTarget, false, inCombat)
                     if allowOffTarget then
-                        local wordIcon = (hasOwnBurst and lastSpellBurstId and ns:GetSpellIcon(lastSpellBurstId)) or nil
+                        local wordIcon = (hasOwnBurst and ST.lastSpellBurstId and ns:GetSpellIcon(ST.lastSpellBurstId)) or nil
                         local isProminent = (action == "MISS" or action == "RESIST" or action == "IMMUNE" or action == "EVADE" or action == "REFLECT")
                         EmitCombatWord(
                             "outgoing",
@@ -2422,26 +2425,26 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         end
                     end
                     if (not allowWord) and hasAnySpell then
-                        local anySchool = GuessSpellSchool(lastAnySpellCastId)
+                        local anySchool = GuessSpellSchool(ST.lastAnySpellCastId)
                         if (not isDmgTypeKnown) or (anySchool == nil) or (anySchool == damageType) then
                             -- 若该非 DoT 控制/瞬发技能（如【重击 Bash】）已在目标身上生效挂上 Debuff，
                             -- 则清空它，避免把随后到达的平砍未命中或队友未命中误贴上【重击】图标！
                             if (action == "IMMUNE" or action == "RESIST" or action == "MISS")
-                                and (not IsDoTOrChannelSpell(lastAnySpellCastId))
-                                and UnitHasAppliedSpellDebuff(unitTarget, isSameTarget, lastAnySpellCastId)
+                                and (not IsDoTOrChannelSpell(ST.lastAnySpellCastId))
+                                and UnitHasAppliedSpellDebuff(unitTarget, isSameTarget, ST.lastAnySpellCastId)
                             then
-                                Dbg("CLEAR_APPLIED_SPELL_ON_" .. tostring(action) .. " spellId=" .. tostring(lastAnySpellCastId))
-                                lastAnySpellCastId = nil
+                                Dbg("CLEAR_APPLIED_SPELL_ON_" .. tostring(action) .. " spellId=" .. tostring(ST.lastAnySpellCastId))
+                                ST.lastAnySpellCastId = nil
                                 hasAnySpell = false
                             else
-                                allowWord = true; matchedSpellId = lastAnySpellCastId
+                                allowWord = true; matchedSpellId = ST.lastAnySpellCastId
                             end
                         end
                     end
-                    if (not allowWord) and isChannelingDmg and channelSpellId then
-                        local chSchool = GuessSpellSchool(channelSpellId)
+                    if (not allowWord) and ST.isChannelingDmg and ST.channelSpellId then
+                        local chSchool = GuessSpellSchool(ST.channelSpellId)
                         if (not isDmgTypeKnown) or (chSchool == nil) or (chSchool == damageType) then
-                            allowWord = true; matchedSpellId = channelSpellId
+                            allowWord = true; matchedSpellId = ST.channelSpellId
                         end
                     end
                     if (not allowWord) and action ~= "RESIST" and isPhysicalDmg and hasOwnSwing then
@@ -2453,7 +2456,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 if not ns.db.filterOthers or allowWord then
                     if fromSwing and hasOwnSwing then ConsumePlayerAutoSwing(now) end
                     if matchedSpellId then
-                        if matchedSpellId == lastAnySpellCastId then lastAnySpellCastId = nil end
+                        if matchedSpellId == ST.lastAnySpellCastId then ST.lastAnySpellCastId = nil end
                         CancelPendingDirectSpell(matchedSpellId)
                         -- 核心抑制：若非 DoT 控制技能（如【重击 Bash】）已在目标身上成功挂上 Debuff，
                         -- 直接静默跳过冗余的 IMMUNE/RESIST/MISS 子效果（绝不弹出误导的“[重击] 免疫！”或“[重击] 未命中！”）。
@@ -2553,10 +2556,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
     elseif event == "PLAYER_REGEN_ENABLED" then
         local now = GetTime()
         isAutoAttacking = false
-        meleeProcQuotaLeft = 0
-        queuedNextMeleeId = nil
-        queuedNextMeleeGraceUntil = 0
-        burstHitUnits = {}
+        ST.meleeProcQuotaLeft = 0
+        ST.queuedNextMeleeId = nil
+        ST.queuedNextMeleeGraceUntil = 0
+        ST.burstHitUnits = {}
         -- 脱战自动清理已过期的怪物 DoT 追踪表与施法目标缓存，避免长时间副本/刷怪内存累积与全表遍历开销
         for guid, entry in pairs(knownDotTargets) do
             if not entry or now > (entry.expiresAt or 0) then
@@ -2610,8 +2613,8 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                 recentSentTargets[spellId] = nil
             end
             if IsHealingSpell(spellId) then
-                lastHealSpellId = spellId
-                lastHealSpellTime = now
+                ST.lastHealSpellId = spellId
+                ST.lastHealSpellTime = now
             end
         end
     elseif event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED" then
@@ -2628,10 +2631,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
             if not IsHealingSpell(spellId) and not IsSelfTargetedNonAoECast(spellId, now) and not IsNonDamageSpell(spellId) then
                 local sentInfo = recentSentTargets[spellId]
                 local explicitGuid = (sentInfo and (now - sentInfo.time) <= 2.0 and sentInfo.guid) or nil
-                isChannelingDmg = true
-                channelSpellId = spellId
-                lastAnySpellCastId = spellId
-                lastAnySpellCastTime = now
+                ST.isChannelingDmg = true
+                ST.channelSpellId = spellId
+                ST.lastAnySpellCastId = spellId
+                ST.lastAnySpellCastTime = now
                 -- 引导暗影技能（如折磨/吸取生命/精神鞭笞）同步续期永久腐蚀术/暗言术：痛！
                 RefreshLinkedDotsOnCast(spellId, explicitGuid, now)
                 RegisterDotOrChannelSlot(spellId, true, explicitGuid)
@@ -2640,8 +2643,8 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
     elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" then
         local unit = arg1
         if not ns:IsSecret(unit) and unit == "player" then
-            isChannelingDmg = false
-            channelSpellId = nil
+            ST.isChannelingDmg = false
+            ST.channelSpellId = nil
             -- 保留 0.18s 接住尾跳（如折磨 6/6），随后立即销毁所有引导槽位，绝不残留污染后续 DoT！
             StopAllChannelSlots()
         end
@@ -2653,20 +2656,20 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         if not ns:IsSecret(unit) and not ns:IsSecret(spellId) and spellId then
             if unit == "player" then
                 if IsHealingSpell(spellId) then
-                    lastHealSpellId = spellId
-                    lastHealSpellTime = GetTime()
+                    ST.lastHealSpellId = spellId
+                    ST.lastHealSpellTime = GetTime()
                 else
                     local now = GetTime()
                     local isSelfCast = IsSelfTargetedNonAoECast(spellId, now)
                     -- 记录所有非对自身施放的玩家法术（含纯 DoT、元素诅咒、恐惧），仅用于精准放行与展示“未命中！/抵抗！/免疫！”
                     if not isSelfCast then
-                        lastAnySpellCastId = spellId
-                        lastAnySpellCastTime = now
+                        ST.lastAnySpellCastId = spellId
+                        ST.lastAnySpellCastTime = now
                     end
                     local prof = (not isSelfCast) and InspectSpellDamageProfile(spellId) or nil
                     if prof and prof.hasDamage then
                         local sName = ns:GetSpellName(spellId)
-                        local isCh = (isChannelingDmg and channelSpellId == spellId) or IsChannelSpell(spellId)
+                        local isCh = (ST.isChannelingDmg and ST.channelSpellId == spellId) or IsChannelSpell(spellId)
                         local isPure = (not isCh) and (prof.isPureDot or IsPureDoTSpell(spellId))
                         local isDot = isCh or prof.isPeriodic or IsDoTOrChannelSpell(spellId)
                         local sentInfo = recentSentTargets[spellId]
@@ -2694,21 +2697,21 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                             -- 2. 若同帧早几毫秒的 UNIT_COMBAT 刚当成普通平砍发出，瞬间将其图标与字号热升级为槌击！
                             -- 3. 若 SUCCEEDED 早于 UNIT_COMBAT 到达，仅开启 0.45s 紧凑同帧窗接住紧随其后的那一刀！
                             RegisterKnownNextMeleeId(spellId)
-                            queuedNextMeleeId = nil
-                            queuedNextMeleeGraceUntil = 0
-                            if (now - lastConsumedNextMeleeAt) <= 0.25 then
+                            ST.queuedNextMeleeId = nil
+                            ST.queuedNextMeleeGraceUntil = 0
+                            if (now - ST.lastConsumedNextMeleeAt) <= 0.25 then
                                 Dbg("NEXT_MELEE_ALREADY_CONSUMED id=" .. tostring(spellId))
-                            elseif lastEmittedSwingItem and (now - lastEmittedSwingAt) <= 0.14
+                            elseif ST.lastEmittedSwingItem and (now - ST.lastEmittedSwingAt) <= 0.14
                                 and ns.UpgradeItemToDirectSkill
-                                and ns:UpgradeItemToDirectSkill(lastEmittedSwingItem, ns:GetSpellIcon(spellId))
+                                and ns:UpgradeItemToDirectSkill(ST.lastEmittedSwingItem, ns:GetSpellIcon(spellId))
                             then
-                                lastEmittedSwingItem = nil
-                                lastConsumedNextMeleeAt = now
+                                ST.lastEmittedSwingItem = nil
+                                ST.lastConsumedNextMeleeAt = now
                                 if IsAoESpell(spellId) then
-                                    lastSpellBurstId = spellId
-                                    lastSpellBurstTime = now
-                                    lastAoEPassTime = now
-                                    burstHitUnits = { TARGET = true }
+                                    ST.lastSpellBurstId = spellId
+                                    ST.lastSpellBurstTime = now
+                                    ST.lastAoEPassTime = now
+                                    ST.burstHitUnits = { TARGET = true }
                                 end
                                 Dbg("NEXT_MELEE_RETRO_UPGRADED id=" .. tostring(spellId))
                             else
@@ -2733,8 +2736,8 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                 end
             elseif unit == "pet" then
                 if not IsNonDamageSpell(spellId, true) then
-                    lastPetSpellId = spellId
-                    lastPetSpellTime = GetTime()
+                    ST.lastPetSpellId = spellId
+                    ST.lastPetSpellTime = GetTime()
                 end
             end
         end
