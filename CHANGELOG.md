@@ -1,5 +1,11 @@
 # 更新日志 (Changelog)
 
+## v2.9.12 (2026-12-27)
+
+### 恢复并加固硬件级 `StatusBar + SetClipsChildren` 零值裁剪门，彻底消灭 `[槌击] 0`
+- **复盘**：`v2.9.7` 误以为 `zeroBar/clipFrame` 导致伤害全无而将其移除；后于 `v2.9.9` 实锤真正导致伤害全无的是 `CombatLog.lua` 突破 Lua 5.1 的 `60 upvalue` 上限。移除裁剪门后，无限服服务端上报的底层为 `0` 的 Secret Value 空伤害（如 `[槌击] 0`）重新显现。
+- **修复（[Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）**：重新启用并加固为固定 `360x140` 居中 `StatusBar` 硬件零值裁剪门，当无减免后缀的 Secret Value 底层为 `0` 时填充宽度为 `0px`，在 GPU 层彻底隐身；`>= 1` 满宽无损显示。
+
 ## v2.9.11 (2026-12-27)
 
 ### 上调默认字号预设：均衡 `42px` / 大字 `46px`
