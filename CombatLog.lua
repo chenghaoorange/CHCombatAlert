@@ -1910,8 +1910,14 @@ end
 -- 参数: unitTarget, action, descriptor, amount, damageType
 local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
     if not ns.db or not ns.db.enabled then return end
-    if ns:IsSecret(unitTarget) or type(unitTarget) ~= "string" then return end
-    if ns:IsSecret(action) or type(action) ~= "string" then return end
+    if ns:IsSecret(unitTarget) or type(unitTarget) ~= "string" then
+        Dbg("UNIT_COMBAT secret/non-str unitTarget")
+        return
+    end
+    if ns:IsSecret(action) or type(action) ~= "string" then
+        Dbg("UNIT_COMBAT secret/non-str action unit=" .. unitTarget)
+        return
+    end
 
     local isCrit = IsCriticalDescriptor(descriptor)
     local isAmtSecret = ns:IsSecret(amount)
@@ -2092,9 +2098,10 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 -- 仅对“target 与指向同一只怪的 nameplateN 传来的同系同暴击镜像事件”做 0.035s 跨单位去重，
                 -- 绝不误杀同帧到达的不同系别跳字，也绝不让被丢弃的路人伤害污染去重器！
                 if isSameTarget then
+                    local sameDmgType = (not ns:IsSecret(lastTargetHitDmgType)) and (not ns:IsSecret(damageType)) and (lastTargetHitDmgType == damageType)
                     if lastTargetHitUnit ~= unitTarget
                         and (now - lastTargetHitTime) < 0.035
-                        and lastTargetHitDmgType == damageType
+                        and sameDmgType
                         and lastTargetHitCrit == isCrit
                     then
                         return
@@ -2268,7 +2275,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 if isSameTarget then
                     lastTargetHitTime = now
                     lastTargetHitUnit = unitTarget
-                    lastTargetHitDmgType = damageType
+                    lastTargetHitDmgType = (not ns:IsSecret(damageType)) and damageType or nil
                     lastTargetHitCrit = isCrit
                 end
                 lastOutgoingEmit = now
@@ -2583,7 +2590,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
             ScanPlayerHoTs()
         end
     elseif event == "UNIT_COMBAT" then
-        OnUnitCombat(arg1, arg2, arg3, arg4, arg5)
+        local okUC, errUC = pcall(OnUnitCombat, arg1, arg2, arg3, arg4, arg5)
+        if not okUC and ns.debugLog then
+            print("|cFFFF4444[CHCT-ERR]|r UNIT_COMBAT: " .. tostring(errUC))
+        end
     elseif event == "UNIT_SPELLCAST_SENT" then
         -- 记录施法目标名与精确目标 GUID（兼容 @mouseover/@focus 指向宏多目标 DoT，且瞬秒拦截对自身释放的增益/饰品/药水）
         local unit, targetName, _, spellId = arg1, arg2, arg3, arg4
@@ -2637,6 +2647,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         end
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         local unit, _, spellId = arg1, arg2, arg3
+        if ns.debugLog and (not ns:IsSecret(unit)) and unit == "player" then
+            Dbg("RAW_CAST_OK sid=" .. (ns:IsSecret(spellId) and "SECRET" or tostring(spellId)))
+        end
         if not ns:IsSecret(unit) and not ns:IsSecret(spellId) and spellId then
             if unit == "player" then
                 if IsHealingSpell(spellId) then

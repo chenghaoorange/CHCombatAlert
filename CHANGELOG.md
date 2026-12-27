@@ -1,5 +1,11 @@
 # 更新日志 (Changelog)
 
+## v2.9.8 (2026-12-27)
+
+### 加固跨单位去重 Secret 比较并增强诊断可见性
+- **修复潜在 Secret Value 比较异常（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）**：`lastTargetHitDmgType == damageType` 跨单位镜像去重前增加 `ns:IsSecret` 安全判定，且仅保存非 Secret 的 `damageType`。
+- **增强 `/chct debug` 诊断覆盖（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）**：对 `UNIT_COMBAT` 增加异常捕获打印 `[CHCT-ERR]`，并输出 `RAW_CAST_OK` 与 Secret 参数提示，便于一键定位真机过滤/事件异常。
+
 ## v2.9.7 (2026-12-27)
 
 ### 紧急修复：彻底解决所有伤害数字与受击数字被隐身不显示的问题
