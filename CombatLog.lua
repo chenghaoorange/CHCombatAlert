@@ -301,6 +301,77 @@ end
 
 -- 活跃 HoT 光环追踪表：[spellId/name] = { icon, tickInterval, lastTickAt, name }
 local activeHoTs = {}
+-- 活跃被动反伤 / 护盾光环缓存（随 ScanPlayerHoTs 同步维护，零战斗循环开销！）
+local activeReflectAuras = {} -- [school] = { icon, name, lastFiredAt }
+local lastPlayerHitTakenAt = 0
+
+local REFLECT_AURA_RULES = {
+    { kw = "荆棘术",         en = "Thorns",             school = 8  }, -- 德鲁伊荆棘术（自然）
+    { kw = "闪电之盾",       en = "Lightning Shield",   school = 8  }, -- 萨满闪电之盾（自然）
+    { kw = "惩罚光环",       en = "Retribution Aura",   school = 2  }, -- 圣骑士惩罚光环（神圣）
+    { kw = "火焰之盾",       en = "Fire Shield",        school = 4  }, -- 小鬼/道具火焰之盾（火焰）
+    { kw = "火焰反射",       en = "Flame Reflector",    school = 4  },
+    { kw = "献祭光环",       en = "Immolation Aura",    school = 4  },
+    { kw = "冰甲术",         en = "Ice Armor",          school = 16 },
+    { kw = "霜甲术",         en = "Frost Armor",        school = 16 },
+    { kw = "熔岩护甲",       en = "Molten Armor",       school = 4  },
+    { kw = "尖刺",           en = "Spike",              school = 1  }, -- 盾刺（物理）
+}
+
+local function MatchReflectRule(name)
+    if not name or ns:IsSecret(name) or type(name) ~= "string" then return nil end
+    for i = 1, #REFLECT_AURA_RULES do
+        local rule = REFLECT_AURA_RULES[i]
+        if name:find(rule.kw, 1, true) or name:find(rule.en, 1, true) then
+            return rule
+        end
+    end
+    return nil
+end
+
+-- 当玩家刚受到伤害后的 0.35s 内，检查是否可匹配身上激活的反伤光环（解决荆棘术/惩罚光环/盾刺/闪电之盾漏显）
+local function TryConsumeReflectAura(damageType, isDmgTypeKnown, now)
+    if (now - lastPlayerHitTakenAt) > 0.35 then return false, nil end
+    if not isDmgTypeKnown then return false, nil end
+    local info = activeReflectAuras[damageType]
+    if info and (now - (info.lastFiredAt or 0)) >= 0.25 then
+        info.lastFiredAt = now
+        return true, info.icon
+    end
+    return false, nil
+end
+
+-- 智能单人零漏显判定：仅在玩家【未组队/团队】且【战斗中】且【目标正在打玩家本人或宠物】时开启兜底放行，
+-- 彻底解决单刷时未知饰品特效、武器触发、新技能、额外攻击被误拦截，同时绝不混入野外路人或副本队友伤害！
+local function IsSoloExclusiveTarget(unitTarget, isSameTarget, inCombat)
+    if inCombat ~= true then return false end
+    local inGroup = false
+    if IsInGroup then
+        local okG, g = pcall(IsInGroup)
+        if okG and not ns:IsSecret(g) and g == true then inGroup = true end
+    end
+    if not inGroup and IsInRaid then
+        local okR, r = pcall(IsInRaid)
+        if okR and not ns:IsSecret(r) and r == true then inGroup = true end
+    end
+    if inGroup then return false end
+
+    if isSameTarget then
+        local tToMe = SafeUnitCheck(UnitIsUnit, "targettarget", "player")
+        local tToPet = SafeUnitCheck(UnitIsUnit, "targettarget", "pet")
+        if tToMe == true or tToPet == true then
+            return true
+        end
+        return false
+    end
+    local unitTargetToken = unitTarget .. "target"
+    if SafeUnitCheck(UnitIsUnit, unitTargetToken, "player") == true
+        or SafeUnitCheck(UnitIsUnit, unitTargetToken, "pet") == true
+    then
+        return true
+    end
+    return false
+end
 
 -- 常见 HoT 跳字周期（秒）
 local function GetHoTTickInterval(name)
@@ -334,9 +405,10 @@ local function IsHoTName(name)
     return false
 end
 
--- 扫描玩家身上的增益光环，更新活跃 HoT 列表
+-- 扫描玩家身上的增益光环，更新活跃 HoT 列表与被动反伤光环缓存
 local function ScanPlayerHoTs()
     local seen = {}
+    local seenReflect = {}
     local now = GetTime()
 
     for i = 1, 40 do
@@ -358,27 +430,50 @@ local function ScanPlayerHoTs()
             break
         end
 
-        if name and not ns:IsSecret(name) and IsHoTName(name) then
-            local key = (spellId and not ns:IsSecret(spellId)) and spellId or name
-            seen[key] = true
-            local existing = activeHoTs[key]
-            if existing then
-                existing.icon = (icon and not ns:IsSecret(icon)) and icon or existing.icon
-            else
-                activeHoTs[key] = {
-                    name         = name,
-                    icon         = (icon and not ns:IsSecret(icon)) and icon or nil,
-                    tickInterval = GetHoTTickInterval(name),
-                    lastTickAt   = now,
-                }
+        if name and not ns:IsSecret(name) then
+            local safeIcon = (icon and not ns:IsSecret(icon)) and icon or nil
+            if IsHoTName(name) then
+                local key = (spellId and not ns:IsSecret(spellId)) and spellId or name
+                seen[key] = true
+                local existing = activeHoTs[key]
+                if existing then
+                    existing.icon = safeIcon or existing.icon
+                else
+                    activeHoTs[key] = {
+                        name         = name,
+                        icon         = safeIcon,
+                        tickInterval = GetHoTTickInterval(name),
+                        lastTickAt   = now,
+                    }
+                end
+            end
+            local reflRule = MatchReflectRule(name)
+            if reflRule then
+                local sc = reflRule.school
+                seenReflect[sc] = true
+                local existingRefl = activeReflectAuras[sc]
+                if existingRefl then
+                    existingRefl.icon = safeIcon or existingRefl.icon
+                else
+                    activeReflectAuras[sc] = {
+                        name        = name,
+                        icon        = safeIcon,
+                        lastFiredAt = 0,
+                    }
+                end
             end
         end
     end
 
-    -- 清除已消失的 HoT
+    -- 清除已消失的 HoT 与反伤光环
     for k in pairs(activeHoTs) do
         if not seen[k] then
             activeHoTs[k] = nil
+        end
+    end
+    for sc in pairs(activeReflectAuras) do
+        if not seenReflect[sc] then
+            activeReflectAuras[sc] = nil
         end
     end
 end
@@ -1788,6 +1883,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
     -- 1. 玩家自身受到的伤害 / 治疗 / 状态提示（按伤害属性类型变换颜色 + 合并显示格挡/部分抵抗具体数值）
     if unitTarget == "player" then
         if action == "WOUND" then
+            lastPlayerHitTakenAt = GetTime()
             local inColor = GetIncomingDamageColor(damageType)
             if flag == "BLOCK" then
                 if ShouldShowAmount(amount) then
@@ -2089,25 +2185,44 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         iconScale = 0.82
                         alphaMult = 0.90
                         matchTag = "PET_SWING"
-                    elseif ns.db.filterOthers then
-                        -- 严格过滤模式下：所有槽位均在各自冷却期内或无任何本人技能记录 -> 精准拦截队友/路人伤害！
-                        Dbg(string.format("DROP(%s) unit=%s dt=%s slots=%d compat=%s ch=%s",
-                            hasCompatibleDotSlot and "slotCooling" or "noAction",
-                            tostring(unitTarget),
-                            ns:IsSecret(damageType) and "SECRET" or tostring(damageType),
-                            totalActiveSlots,
-                            tostring(hasCompatibleDotSlot),
-                            tostring(isChannelingDmg)))
-                        return
                     else
-                        if (now - lastOutgoingEmit) < 0.04 then
-                            return
-                        end
-                        icon = ResolveOutgoingIcon(false)
-                        if not isSpellDmg and icon == ns:GetAutoAttackIcon() then
+                        -- 8.5 被动反伤 / 护盾光环匹配（荆棘术 / 闪电之盾 / 惩罚光环 / 火焰之盾 / 盾刺等）
+                        local matchedRefl, reflIcon = TryConsumeReflectAura(damageType, isDmgTypeKnown, now)
+                        if matchedRefl then
+                            icon = reflIcon or ns:GetAutoAttackIcon()
                             isStream = true
-                            fontScale = 0.75
-                            iconScale = 0.82
+                            fontScale = 0.82
+                            iconScale = 0.86
+                            alphaMult = 0.92
+                            matchTag = "REFLECT_AURA"
+                        elseif IsSoloExclusiveTarget(unitTarget, isSameTarget, inCombat) then
+                            -- 8.8 【方案 A · 智能单人零漏显兜底】：单刷且目标正在打自己/宠物时，
+                            -- 任何未知饰品特效/武器触发/新技能/额外攻击全部放行显示，绝不漏伤！
+                            icon = nil
+                            isStream = true
+                            fontScale = 0.86
+                            alphaMult = 0.94
+                            matchTag = "SOLO_FALLBACK"
+                        elseif ns.db.filterOthers then
+                            -- 组队/团本或有其他玩家抢怪的严格过滤模式下：精准拦截队友/路人伤害！
+                            Dbg(string.format("DROP(%s) unit=%s dt=%s slots=%d compat=%s ch=%s",
+                                hasCompatibleDotSlot and "slotCooling" or "noAction",
+                                tostring(unitTarget),
+                                ns:IsSecret(damageType) and "SECRET" or tostring(damageType),
+                                totalActiveSlots,
+                                tostring(hasCompatibleDotSlot),
+                                tostring(isChannelingDmg)))
+                            return
+                        else
+                            if (now - lastOutgoingEmit) < 0.04 then
+                                return
+                            end
+                            icon = ResolveOutgoingIcon(false)
+                            if not isSpellDmg and icon == ns:GetAutoAttackIcon() then
+                                isStream = true
+                                fontScale = 0.75
+                                iconScale = 0.82
+                            end
                         end
                     end
                 end
@@ -2210,17 +2325,36 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     )
                 end
             end
-        elseif ns.db.showMisses and (isTargetUnit or isTargetPlate) then
+        elseif ns.db.showMisses and (isTargetUnit or isPlate) then
             local label = ACTION_LABELS[action]
             if label then
                 local isSameTarget   = (isTargetUnit or isTargetPlate)
+                local inCombat       = SafeUnitCheck(UnitAffectingCombat, "player")
                 local isDmgTypeKnown = (not ns:IsSecret(damageType) and type(damageType) == "number")
                 local isPhysicalDmg  = isDmgTypeKnown and (damageType == 1)
                 local isSpellDmg     = isDmgTypeKnown and (damageType > 1)
                 local hasOwnSpell    = HasAnyPendingDirectSpell(now)
+                local hasOwnBurst    = (lastSpellBurstId and (now - lastSpellBurstTime) <= AOE_BURST_WINDOW)
                 local anyWindow      = GetSpellMissMatchWindow(lastAnySpellCastId)
                 local hasAnySpell    = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= anyWindow)
                 local hasOwnSwing    = ((not isSpellDmg) and CheckPlayerAutoSwingReady(now))
+                -- 副目标（非当前 target）：仅在 AoE 技能波次内或单人独占战斗下才放行异常提示，且不误消费主目标单体队列！
+                if not isSameTarget then
+                    local allowOffTarget = hasOwnBurst or IsSoloExclusiveTarget(unitTarget, false, inCombat)
+                    if allowOffTarget then
+                        local wordIcon = (hasOwnBurst and lastSpellBurstId and ns:GetSpellIcon(lastSpellBurstId)) or nil
+                        local isProminent = (action == "MISS" or action == "RESIST" or action == "IMMUNE" or action == "EVADE" or action == "REFLECT")
+                        EmitCombatWord(
+                            "outgoing",
+                            action,
+                            isProminent and 0 or GetActionOffset(action),
+                            isProminent and 0.90 or 0.80,
+                            wordIcon,
+                            { plateUnit = isPlate and unitTarget or nil, isMainTarget = false }
+                        )
+                    end
+                    return
+                end
                 -- 物理近战专属动作（躲闪/招架/格挡/偏斜）：仅玩家本人刚发起平砍时才显示，
                 -- 彻底过滤团本/队伍里其他近战玩家打出的躲闪/招架/格挡！
                 local isMeleeWord = (action == "DODGE" or action == "PARRY" or action == "BLOCK" or action == "DEFLECT")
