@@ -2246,7 +2246,18 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     if (not allowWord) and hasAnySpell then
                         local anySchool = GuessSpellSchool(lastAnySpellCastId)
                         if (not isDmgTypeKnown) or (anySchool == nil) or (anySchool == damageType) then
-                            allowWord = true; matchedSpellId = lastAnySpellCastId
+                            -- 若该非 DoT 控制/瞬发技能（如【重击 Bash】）已在目标身上生效挂上 Debuff，
+                            -- 则清空它，避免把随后到达的平砍未命中或队友未命中误贴上【重击】图标！
+                            if (action == "IMMUNE" or action == "RESIST" or action == "MISS")
+                                and (not IsDoTOrChannelSpell(lastAnySpellCastId))
+                                and UnitHasAppliedSpellDebuff(unitTarget, isSameTarget, lastAnySpellCastId)
+                            then
+                                Dbg("CLEAR_APPLIED_SPELL_ON_" .. tostring(action) .. " spellId=" .. tostring(lastAnySpellCastId))
+                                lastAnySpellCastId = nil
+                                hasAnySpell = false
+                            else
+                                allowWord = true; matchedSpellId = lastAnySpellCastId
+                            end
                         end
                     end
                     if (not allowWord) and isChannelingDmg and channelSpellId then
@@ -2266,10 +2277,13 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     if matchedSpellId then
                         if matchedSpellId == lastAnySpellCastId then lastAnySpellCastId = nil end
                         CancelPendingDirectSpell(matchedSpellId)
-                        -- 核心抑制：若目标身上已经成功挂上了该技能的 Debuff（例如【重击 Bash】已把怪打晕，但重击自带的
-                        -- 第 2 个“打断施法”子效果对免疫打断怪同帧触发了冗余 IMMUNE），直接静默跳过，不再弹出误导的“免疫！”！
-                        if (action == "IMMUNE" or action == "RESIST") and UnitHasAppliedSpellDebuff(unitTarget, isSameTarget, matchedSpellId) then
-                            Dbg("SUPPRESS_SUBEFFECT_IMMUNE spellId=" .. tostring(matchedSpellId))
+                        -- 核心抑制：若非 DoT 控制技能（如【重击 Bash】）已在目标身上成功挂上 Debuff，
+                        -- 直接静默跳过冗余的 IMMUNE/RESIST/MISS 子效果（绝不弹出误导的“[重击] 免疫！”或“[重击] 未命中！”）。
+                        if (action == "IMMUNE" or action == "RESIST" or action == "MISS")
+                            and (not IsDoTOrChannelSpell(matchedSpellId))
+                            and UnitHasAppliedSpellDebuff(unitTarget, isSameTarget, matchedSpellId)
+                        then
+                            Dbg("SUPPRESS_SUBEFFECT_" .. tostring(action) .. " spellId=" .. tostring(matchedSpellId))
                             return
                         end
                     end
