@@ -291,8 +291,10 @@ function ns:ToggleFeed()
 end
 
 -- 向战斗信息流记录一条消息（支持携带法术图标与原生渲染 Secret 伤害/治疗真实数值！）
+-- 窗口隐藏时直接跳过字符串格式化与历史表维护，实现零隐藏后台开销！
 function ns:AddFeedEntry(opts)
     if not ns.db or not ns.db.feed then return end
+    if not (feedFrame and feedFrame:IsShown()) then return end
     if not opts or opts.text == nil then return end
 
     local isSecret = (opts.isSecret == true) or ns:IsSecret(opts.text)

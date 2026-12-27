@@ -90,11 +90,14 @@ local function IsProcBuffName(name)
     return false
 end
 
--- 扫描玩家被动触发 Buff（仅在从无到有新获得时提醒一次）
+-- 扫描玩家被动触发 Buff（仅在从无到有新获得时提醒一次，带 0.06s 同帧合并节流减轻团本 UNIT_AURA 压力）
+local lastProcScanAt = 0
 local function CheckPlayerProcAuras()
     if not AlertEnabled("procs") then return end
-    local seen = {}
     local now = GetTime()
+    if (now - lastProcScanAt) < 0.06 then return end
+    lastProcScanAt = now
+    local seen = {}
 
     for i = 1, 40 do
         local name, icon

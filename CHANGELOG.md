@@ -1,5 +1,17 @@
 # 更新日志 (Changelog)
 
+## v2.9.6 (2026-12-27)
+
+### 团本性能优化：零闭包渲染循环、按职业裁剪轮询与光环节流
+- **`Engine.lua` 渲染热路径零闭包 / 零临时表池化（[Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）**：
+  - 将 `OnUpdate` 中每帧创建的 `pcall(function() ... end)`、`table.sort(function() ... end)` 与 `frameStates` 子表全部改为模块级复用池（`reusableFrameStates` / `frameStatePool`）和命名局部函数，大幅降低 144Hz 团本高并发跳字时的 Lua GC 抖动。
+- **按职业精准裁剪 `IsCurrentSpell` 排队轮询（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）**：
+  - 德鲁伊仅扫槌击、战士仅扫英勇/顺劈、猎人仅扫猛禽；术士/法师/牧师等法系及无此类技能的职业直接 **0 循环秒退**，不再每次 `UNIT_COMBAT` 空扫 29 个技能 ID。
+- **`UNIT_AURA` 同帧 `0.06s` 合并节流（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua) / [Alerts.lua](file:///E:/aiwow/CHCombatAlert/Alerts.lua)）**：
+  - `ScanPlayerHoTs` 与 `CheckPlayerProcAuras` 增加轻量同帧合并节流，避免团本多 Buff 同帧变化时重复全表扫描。
+- **战斗信息流窗口隐藏时零后台开销（[Feed.lua](file:///E:/aiwow/CHCombatAlert/Feed.lua)）**：
+  - `AddFeedEntry` 在信息流窗口未打开时跳过 `date()`、`string.format`、`RGBToHex` 与历史表数组搬移，仅在窗口打开时全量记录刷新。
+
 ## v2.9.5 (2026-12-27)
 
 ### 方案 A 落地：智能单人零漏显 + 被动反伤光环识别 + AoE 副目标异常提示

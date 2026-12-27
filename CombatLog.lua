@@ -405,11 +405,16 @@ local function IsHoTName(name)
     return false
 end
 
--- 扫描玩家身上的增益光环，更新活跃 HoT 列表与被动反伤光环缓存
-local function ScanPlayerHoTs()
+-- 扫描玩家身上的增益光环，更新活跃 HoT 列表与被动反伤光环缓存（带 0.06s 合并节流，减轻团本 UNIT_AURA 风暴开销）
+local lastHoTScanAt = 0
+local function ScanPlayerHoTs(force)
+    local now = GetTime()
+    if (not force) and (now - lastHoTScanAt) < 0.06 then
+        return
+    end
+    lastHoTScanAt = now
     local seen = {}
     local seenReflect = {}
-    local now = GetTime()
 
     for i = 1, 40 do
         local name, icon, spellId
@@ -1271,10 +1276,39 @@ for _, sid in ipairs(NEXT_MELEE_SPELL_IDS) do
     knownNextMeleeSet[sid] = true
 end
 
+local NEXT_MELEE_BY_CLASS = {
+    DRUID   = { 6807, 6808, 6809, 8972, 9745, 9880, 9881 }, -- 槌击
+    WARRIOR = { 78, 284, 285, 1608, 11564, 11565, 11566, 11567, 25286, 845, 7369, 11608, 11609, 20569 }, -- 英勇打击/顺劈斩
+    HUNTER  = { 2973, 14260, 14261, 14262, 14263, 14264, 14265, 14266 }, -- 猛禽一击
+}
+local classNextMeleeIds = nil
+local function GetClassNextMeleeIds()
+    if classNextMeleeIds ~= nil then return classNextMeleeIds end
+    if UnitClass then
+        local ok, _, cls = pcall(UnitClass, "player")
+        if ok and cls and not ns:IsSecret(cls) and type(cls) == "string" then
+            local src = NEXT_MELEE_BY_CLASS[cls]
+            if src then
+                classNextMeleeIds = {}
+                for i = 1, #src do classNextMeleeIds[i] = src[i] end
+            else
+                -- 法系/无 On-Next-Swing 技能职业：直接空表零循环秒退！
+                classNextMeleeIds = {}
+            end
+            return classNextMeleeIds
+        end
+    end
+    return NEXT_MELEE_SPELL_IDS
+end
+
 local function RegisterKnownNextMeleeId(spellId)
     if spellId and not ns:IsSecret(spellId) and type(spellId) == "number" and not knownNextMeleeSet[spellId] then
         knownNextMeleeSet[spellId] = true
         table.insert(NEXT_MELEE_SPELL_IDS, spellId)
+        local list = GetClassNextMeleeIds()
+        if list ~= NEXT_MELEE_SPELL_IDS then
+            table.insert(list, spellId)
+        end
     end
 end
 
@@ -1284,11 +1318,14 @@ local function IsNextMeleeSpell(spellId)
     return MatchKeywords(ns:GetSpellName(spellId), NEXT_MELEE_KEYWORDS)
 end
 
--- 实时扫描当前是否有正在排队点亮的 On-Next-Swing 技能（槌击/英勇打击/顺劈斩/猛禽一击）
+-- 实时扫描当前是否有正在排队点亮的 On-Next-Swing 技能（仅扫本职业 ID，法系职业 0 开销！）
 local function PollQueuedNextMeleeSpell(now)
     if not IsCurrentSpell then return end
-    for i = 1, #NEXT_MELEE_SPELL_IDS do
-        local sid = NEXT_MELEE_SPELL_IDS[i]
+    local ids = GetClassNextMeleeIds()
+    local n = #ids
+    if n == 0 then return end
+    for i = 1, n do
+        local sid = ids[i]
         local ok, cur = pcall(IsCurrentSpell, sid)
         if ok and (not ns:IsSecret(cur)) and cur == true then
             queuedNextMeleeId = sid

@@ -1,4 +1,4 @@
--- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.4)
+-- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.6)
 -- 特性：
 -- 1. SetFormattedText 单 FontString 原生渲染 Secret Value 前缀/后缀，严丝合缝零错位
 -- 2. 4 种轨迹风格（喷泉弧线 / 左右分流 / 烟花散射 / 经典直上）+ 数学一致的 2D 防碰撞推开
@@ -726,6 +726,61 @@ local function GetExtraLineGap()
     return math.max(3, (ls - fs + 1) * gs)
 end
 
+-- 预分配复用容器与命名热路径函数（消除 OnUpdate 每帧创建大量闭包与临时表引发的团本 GC 抖动！）
+local reusableFrameStates = {}
+local frameStatePool = {}
+
+local function CompareFrameStates(a, b)
+    local dirA = a.item.dirSign or 1
+    local ya = a.curY * dirA
+    local yb = b.curY * dirA
+    if math.abs(ya - yb) > 0.5 then
+        return ya < yb
+    end
+    return a.progress < b.progress
+end
+
+local function StepSingleItem(item, progress, baseAlpha, holder, st)
+    StepItemVisuals(item, progress, baseAlpha)
+    local curX, curY = EvalTrajectory(item, progress)
+
+    local targetHolder = item.anchorFrame or holder
+    local anchorPoint = (item.anchorFrame and item.anchorFrame ~= ceilingHolder) and "TOP" or "CENTER"
+    if item.anchorFrame and item.anchorFrame ~= ceilingHolder and item.anchorFrame.IsShown and not item.anchorFrame:IsShown() then
+        targetHolder = holder
+        anchorPoint = "CENTER"
+        item.useSpawnBase = false
+    end
+
+    local sc = item.animScale or 1.0
+    local w = (item.totalWidth or 76) * sc
+    local h = (item.visualHeight or 26) * sc
+    st.item         = item
+    st.targetHolder = targetHolder
+    st.anchorPoint  = anchorPoint
+    st.curX         = curX
+    st.curY         = curY
+    st.centerX      = GetVisualCenterX(item.align, curX, w)
+    st.w            = w
+    st.h            = h
+    st.progress     = progress
+end
+
+local function ApplySingleItemAnchor(item, st, holder)
+    local invScale = 1.0 / math.max(0.25, item.animScale or 1.0)
+    if item.useSpawnBase and item.spawnBase and st.targetHolder and st.targetHolder ~= holder and st.targetHolder ~= ceilingHolder then
+        item:ClearAllPoints()
+        item:SetPoint(item.align, item.spawnBase, "BOTTOM", st.curX * invScale, st.curY * invScale)
+    elseif st.targetHolder then
+        local drawY = st.curY + (item.anchorOffsetY or 0)
+        if st.targetHolder == ceilingHolder and item.ceilingMaxRise and drawY > item.ceilingMaxRise then
+            drawY = item.ceilingMaxRise
+        end
+        item:ClearAllPoints()
+        item:SetPoint(item.align, st.targetHolder, st.anchorPoint, st.curX * invScale, drawY * invScale)
+    end
+end
+
 local function OnUpdate(_, elapsed)
     local speed = (ns.db and ns.db.scrollSpeed) or 1.0
     local dt = elapsed * speed
@@ -735,7 +790,7 @@ local function OnUpdate(_, elapsed)
     for trackKey, list in pairs(activeItems) do
         local track = tracks[trackKey]
         local holder = track and track.holder
-        local frameStates = {}
+        local stateCount = 0
         local i = 1
         while i <= #list do
             local item = list[i]
@@ -746,37 +801,18 @@ local function OnUpdate(_, elapsed)
                 pcall(ReleaseItem, item)
                 table.remove(list, i)
             else
-                local okStep = pcall(function()
-                    StepItemVisuals(item, progress, baseAlpha)
-                    local curX, curY = EvalTrajectory(item, progress)
-
-                    local targetHolder = item.anchorFrame or holder
-                    local anchorPoint = (item.anchorFrame and item.anchorFrame ~= ceilingHolder) and "TOP" or "CENTER"
-                    if item.anchorFrame and item.anchorFrame ~= ceilingHolder and item.anchorFrame.IsShown and not item.anchorFrame:IsShown() then
-                        targetHolder = holder
-                        anchorPoint = "CENTER"
-                        item.useSpawnBase = false
-                    end
-
-                    local sc = item.animScale or 1.0
-                    local w = (item.totalWidth or 76) * sc
-                    local h = (item.visualHeight or 26) * sc
-                    table.insert(frameStates, {
-                        item         = item,
-                        targetHolder = targetHolder,
-                        anchorPoint  = anchorPoint,
-                        curX         = curX,
-                        curY         = curY,
-                        centerX      = GetVisualCenterX(item.align, curX, w),
-                        w            = w,
-                        h            = h,
-                        progress     = progress,
-                    })
-                end)
-
+                stateCount = stateCount + 1
+                local st = frameStatePool[stateCount]
+                if not st then
+                    st = {}
+                    frameStatePool[stateCount] = st
+                end
+                local okStep = pcall(StepSingleItem, item, progress, baseAlpha, holder, st)
                 if okStep then
+                    reusableFrameStates[stateCount] = st
                     i = i + 1
                 else
+                    stateCount = stateCount - 1
                     -- 单条目异常安全隔离回收，绝不卡死后续滚动动画导致数字原地重叠！
                     pcall(ReleaseItem, item)
                     table.remove(list, i)
@@ -784,25 +820,21 @@ local function OnUpdate(_, elapsed)
             end
         end
 
+        for tIdx = #reusableFrameStates, stateCount + 1, -1 do
+            reusableFrameStates[tIdx] = nil
+        end
+
         -- 第二阶段：实时帧间丝滑防追尾排斥（Dynamic Frame Separation）
         -- 解决不同运动曲线（如慢速微浮的 sticky 暴击 vs 连续上升的 DoT/引导）在半空中追尾交叉造成的任何重叠！
-        if #frameStates > 1 then
-            table.sort(frameStates, function(a, b)
-                local dirA = a.item.dirSign or 1
-                local ya = a.curY * dirA
-                local yb = b.curY * dirA
-                if math.abs(ya - yb) > 0.5 then
-                    return ya < yb
-                end
-                return a.progress < b.progress
-            end)
+        if stateCount > 1 then
+            table.sort(reusableFrameStates, CompareFrameStates)
 
-            for aIdx = 2, #frameStates do
-                local hi = frameStates[aIdx]
+            for aIdx = 2, stateCount do
+                local hi = reusableFrameStates[aIdx]
                 if hi.progress < 0.88 then
                     local dir = hi.item.dirSign or 1
                     for bIdx = 1, aIdx - 1 do
-                        local lo = frameStates[bIdx]
+                        local lo = reusableFrameStates[bIdx]
                         if lo.targetHolder and hi.targetHolder == lo.targetHolder
                             and hi.item.anchorTopFallback == lo.item.anchorTopFallback
                             and lo.progress < 0.88
@@ -830,23 +862,9 @@ local function OnUpdate(_, elapsed)
         end
 
         -- 第三阶段：统一提交最终像素锚点（换算 GPU SetScale 局部坐标补偿，确保缩放动画期间轨迹中心 100% 零偏移！）
-        for sIdx = 1, #frameStates do
-            local st = frameStates[sIdx]
-            local item = st.item
-            local invScale = 1.0 / math.max(0.25, item.animScale or 1.0)
-            pcall(function()
-                if item.useSpawnBase and item.spawnBase and st.targetHolder and st.targetHolder ~= holder and st.targetHolder ~= ceilingHolder then
-                    item:ClearAllPoints()
-                    item:SetPoint(item.align, item.spawnBase, "BOTTOM", st.curX * invScale, st.curY * invScale)
-                elseif st.targetHolder then
-                    local drawY = st.curY + (item.anchorOffsetY or 0)
-                    if st.targetHolder == ceilingHolder and item.ceilingMaxRise and drawY > item.ceilingMaxRise then
-                        drawY = item.ceilingMaxRise
-                    end
-                    item:ClearAllPoints()
-                    item:SetPoint(item.align, st.targetHolder, st.anchorPoint, st.curX * invScale, drawY * invScale)
-                end
-            end)
+        for sIdx = 1, stateCount do
+            local st = reusableFrameStates[sIdx]
+            pcall(ApplySingleItemAnchor, st.item, st, holder)
         end
     end
 
