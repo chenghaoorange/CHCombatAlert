@@ -4,7 +4,7 @@
 
 local ADDON_NAME, ns = ...
 ns.addonName = ADDON_NAME
-ns.version = "2.9.3"
+ns.version = "2.9.4"
 ns.DB_VERSION = 23
 
 -- 默认颜色表（RGBA：经过明度与对比度精调的现代奇幻高辨识度色板，暗背景通透不闷、亮背景雪地沙漠锐利不刺眼）
@@ -245,6 +245,7 @@ ns.Defaults = {
         ready          = true,  -- 长 CD 技能就绪提醒
         readyMin       = 20,    -- 最小冷却阈值（秒）
         execute        = true,  -- 目标 <= 20% 血量斩杀阶段提醒
+        executeSound   = false, -- 斩杀提示音（默认静音，避免团本频繁吵耳，可在设置/配置中开启）
         kills          = false, -- 目标击杀提示
         lowHealth      = true,  -- 低血量警告
         lowHealthPct   = 30,    -- 低血量阈值 (%)

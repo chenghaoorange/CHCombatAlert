@@ -100,11 +100,11 @@ local function CheckPlayerProcAuras()
         local name, icon
         if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
             local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
-            if ok and type(aura) == "table" then
+            if ok and aura == nil then
+                break
+            elseif ok and type(aura) == "table" then
                 name = aura.name
                 icon = aura.icon
-            else
-                break
             end
         elseif UnitBuff then
             local bName, bIcon = UnitBuff("player", i)
@@ -372,6 +372,9 @@ local function CheckTargetExecuteAndKill(onTargetChanged)
                 fontScale = 0.96,
                 isWord    = true,
             })
+            if ns.db.alert.executeSound then
+                ns:PlayAlertSound("execute")
+            end
         end
     end
 end
@@ -389,8 +392,7 @@ end
 -- 脱战战报小结（接入 C_DamageMeter 总伤与 DPS；BOSS 战延长停留至 6.5 秒并启用醒目金框）
 local function EmitCombatSummary(elapsed, fromEncounter)
     if not AlertEnabled("summary") then return end
-    if fromEncounter and bossSummarySent then return end
-    if not fromEncounter and bossSummarySent then return end
+    if bossSummarySent then return end
     if not isBossFight and elapsed < 2.5 then return end
 
     local boss = isBossFight

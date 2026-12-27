@@ -1,4 +1,4 @@
--- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.1)
+-- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.4)
 -- 特性：
 -- 1. SetFormattedText 单 FontString 原生渲染 Secret Value 前缀/后缀，严丝合缝零错位
 -- 2. 4 种轨迹风格（喷泉弧线 / 左右分流 / 烟花散射 / 经典直上）+ 数学一致的 2D 防碰撞推开
@@ -52,14 +52,18 @@ local function ApplyZeroHideClip(item, rawAmount, hasMitigationSuffix)
             clip:ClearAllPoints()
             clip:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, 0)
             clip:SetPoint("BOTTOMRIGHT", barTex, "BOTTOMRIGHT", 0, 0)
+            item._zeroClipActive = true
             return
         end
     end
 
-    if bar then bar:Hide() end
-    pcall(clip.SetClipsChildren, clip, false)
-    clip:ClearAllPoints()
-    clip:SetAllPoints(item)
+    if item._zeroClipActive then
+        if bar then bar:Hide() end
+        pcall(clip.SetClipsChildren, clip, false)
+        clip:ClearAllPoints()
+        clip:SetAllPoints(item)
+        item._zeroClipActive = false
+    end
 end
 
 local animFrame = CreateFrame("Frame", "CHCombatAlert_AnimFrame", UIParent)
@@ -386,10 +390,12 @@ local function AcquireItem(parentFrame)
 
     local clipFrame = CreateFrame("Frame", nil, item)
     clipFrame:SetAllPoints(item)
+    pcall(clipFrame.SetClipsChildren, clipFrame, false)
     if clipFrame.SetRoundLayoutToNearestPixel then
         pcall(clipFrame.SetRoundLayoutToNearestPixel, clipFrame, true)
     end
     item.clipFrame = clipFrame
+    item._zeroClipActive = false
 
     local iconBorder = clipFrame:CreateTexture(nil, "BORDER")
     iconBorder:SetColorTexture(0.05, 0.05, 0.08, 0.92)
@@ -417,14 +423,17 @@ local function ReleaseItem(item)
         item.spawnBase:Hide()
         item.spawnBase:ClearAllPoints()
     end
-    if item.zeroBar then
-        item.zeroBar:Hide()
-        item.zeroBar:ClearAllPoints()
-    end
-    if item.clipFrame then
-        pcall(item.clipFrame.SetClipsChildren, item.clipFrame, false)
-        item.clipFrame:ClearAllPoints()
-        item.clipFrame:SetAllPoints(item)
+    if item._zeroClipActive then
+        if item.zeroBar then
+            item.zeroBar:Hide()
+            item.zeroBar:ClearAllPoints()
+        end
+        if item.clipFrame then
+            pcall(item.clipFrame.SetClipsChildren, item.clipFrame, false)
+            item.clipFrame:ClearAllPoints()
+            item.clipFrame:SetAllPoints(item)
+        end
+        item._zeroClipActive = false
     end
     item.icon:SetTexture(nil)
     item.text:SetText("")

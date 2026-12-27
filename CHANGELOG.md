@@ -1,5 +1,14 @@
 # 更新日志 (Changelog)
 
+## v2.9.4 (2026-12-27)
+
+### 代码体检加固与性能/内存优化
+- **脱战自动清理过期追踪缓存（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）**：在 `PLAYER_REGEN_ENABLED` 脱战时主动清理已过期的 `knownDotTargets`、`recentSentTargets` 与 `burstHitUnits`，避免长时间副本/刷怪后内存累积和无意义全表遍历。
+- **加固全模块光环安全遍历（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua) / [Alerts.lua](file:///E:/aiwow/CHCombatAlert/Alerts.lua)）**：`ScanPlayerHoTs`、`MatchActiveMeleeProcIcon`、`UnitHasAppliedSpellDebuff`、`CheckPlayerProcAuras` 改为仅在 `GetAuraDataByIndex` 真实返回 `nil` 时结束扫描，单条光环偶发异常不会提前中断导致漏检。
+- **补齐斩杀音效开关与逻辑（[Config.lua](file:///E:/aiwow/CHCombatAlert/Config.lua) / [Alerts.lua](file:///E:/aiwow/CHCombatAlert/Alerts.lua)）**：补齐 `alert.executeSound` 配置项（默认 `false` 不打扰）并在触发斩杀阶段时接入 `ns:PlayAlertSound("execute")`；精简 `EmitCombatSummary` 重复判断。
+- **加固小地图按钮拖动防空保护（[Minimap.lua](file:///E:/aiwow/CHCombatAlert/Minimap.lua)）**：增加 `GetCenter / GetCursorPosition / GetEffectiveScale` 的 `nil` 与 `Secret` 防护，防止其他插件临时重锚定 `Minimap` 报错。
+- **优化零值裁剪门布局开销（[Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）**：引入 `item._zeroClipActive` 状态标记，消除非 Secret 普通条目出生与回收时不必要的 `ClearAllPoints / SetPoint` 重排。
+
 ## v2.9.3 (2026-12-27)
 
 ### 修复熊T【重击 (Bash)】已打晕怪物仍弹出“[重击] 未命中！”的问题

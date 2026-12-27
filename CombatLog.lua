@@ -200,10 +200,10 @@ local function MatchActiveMeleeProcIcon(damageType)
         local name, icon
         if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
             local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
-            if ok and type(aura) == "table" then
-                name, icon = aura.name, aura.icon
-            else
+            if ok and aura == nil then
                 break
+            elseif ok and type(aura) == "table" then
+                name, icon = aura.name, aura.icon
             end
         elseif UnitBuff then
             name, icon = UnitBuff("player", i)
@@ -343,12 +343,12 @@ local function ScanPlayerHoTs()
         local name, icon, spellId
         if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
             local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
-            if ok and type(aura) == "table" then
+            if ok and aura == nil then
+                break
+            elseif ok and type(aura) == "table" then
                 name = aura.name
                 icon = aura.icon
                 spellId = aura.spellId
-            else
-                break
             end
         elseif UnitBuff then
             local bName, bIcon, _, _, _, _, _, _, _, bSpellId = UnitBuff("player", i)
@@ -1130,10 +1130,10 @@ local function UnitHasAppliedSpellDebuff(unit, isSameTarget, spellId)
             local aName, aSpellId
             if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
                 local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, u, i, "HARMFUL")
-                if ok and type(aura) == "table" then
-                    aName, aSpellId = aura.name, aura.spellId
-                else
+                if ok and aura == nil then
                     break
+                elseif ok and type(aura) == "table" then
+                    aName, aSpellId = aura.name, aura.spellId
                 end
             elseif UnitDebuff then
                 local n, _, _, _, _, _, _, _, _, sid = UnitDebuff(u, i)
@@ -2373,10 +2373,23 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
     elseif event == "PLAYER_REGEN_DISABLED" then
         lastCombatStartTime = GetTime()
     elseif event == "PLAYER_REGEN_ENABLED" then
+        local now = GetTime()
         isAutoAttacking = false
         meleeProcQuotaLeft = 0
         queuedNextMeleeId = nil
         queuedNextMeleeGraceUntil = 0
+        burstHitUnits = {}
+        -- 脱战自动清理已过期的怪物 DoT 追踪表与施法目标缓存，避免长时间副本/刷怪内存累积与全表遍历开销
+        for guid, entry in pairs(knownDotTargets) do
+            if not entry or now > (entry.expiresAt or 0) then
+                knownDotTargets[guid] = nil
+            end
+        end
+        for sid, info in pairs(recentSentTargets) do
+            if not info or (now - (info.time or 0)) > 5.0 then
+                recentSentTargets[sid] = nil
+            end
+        end
     elseif event == "CURRENT_SPELL_CAST_CHANGED" then
         PollQueuedNextMeleeSpell(GetTime())
     elseif event == "PLAYER_ENTER_COMBAT" then

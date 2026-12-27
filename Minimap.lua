@@ -44,9 +44,12 @@ function ns:InitMinimapButton()
 
     btn:SetScript("OnDragStart", function(self)
         self:SetScript("OnUpdate", function()
+            if not Minimap or not Minimap.GetCenter or not GetCursorPosition then return end
             local mx, my = Minimap:GetCenter()
             local px, py = GetCursorPosition()
-            local scale = Minimap:GetEffectiveScale()
+            local scale = (Minimap.GetEffectiveScale and Minimap:GetEffectiveScale()) or 1
+            if not (mx and my and px and py and scale and scale > 0) then return end
+            if ns:IsSecret(mx) or ns:IsSecret(my) or ns:IsSecret(px) or ns:IsSecret(py) or ns:IsSecret(scale) then return end
             px, py = px / scale, py / scale
             local angle = math.deg(math.atan2(py - my, px - mx))
             if ns.db and ns.db.minimap then
