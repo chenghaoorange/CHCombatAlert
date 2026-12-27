@@ -1,5 +1,11 @@
 # 更新日志 (Changelog)
 
+## v2.9.10 (2026-12-27)
+
+### 修复熊T【槌击】排队等待挥刀期间被空 `0` 伤害提前抢占弹出 `[槌击] 0`
+- **根因**：此前 `PollQueuedNextMeleeSpell` 在 `IsCurrentSpell(槌击)` 仍点亮黄框（尚未挥刀）时就提前开启了 `3.60s` 的消费窗；等待挥刀期间副本中一旦出现任何物理空 `0` 伤害事件，就会立刻抢走槌击图标弹出 `[槌击] 0`。
+- **修复（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）**：新增 `ST.queuedNextMeleeLit` 状态锁——黄框仍点亮时只锁定不消费；仅当 `IsCurrentSpell` 从 `true` 熄灭为 `false`（真正挥刀结算那一帧）时才开放 `0.14s` 消费窗接住真实槌击伤害（`upvalue` 仍保持 `37/60`）。
+
 ## v2.9.9 (2026-12-27)
 
 ### 彻底根治 `CombatLog.lua` 触发 Lua 5.1 60 个 `upvalue` 上限导致整个战斗模块无法加载的致命 Bug

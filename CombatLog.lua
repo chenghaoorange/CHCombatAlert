@@ -33,6 +33,7 @@ local ST = {
     nextMainSwingReadyAt      = 0,
     queuedNextMeleeGraceUntil = 0,
     queuedNextMeleeId         = nil,
+    queuedNextMeleeLit        = false,
 }
 
 local eventFrame = CreateFrame("Frame", "CHCombatAlert_CombatLogFrame")
@@ -1322,6 +1323,8 @@ local function IsNextMeleeSpell(spellId)
 end
 
 -- 实时扫描当前是否有正在排队点亮的 On-Next-Swing 技能（仅扫本职业 ID，法系职业 0 开销！）
+-- 核心防幽灵 0 机制：当 IsCurrentSpell(sid) 仍然亮着黄框时，说明技能【尚未挥出】，只锁定不消费；
+-- 只有当它从 true 熄灭为 false（真正挥刀结算那一帧）时，才打开 0.14s 消费窗接住真实的槌击/英勇伤害！
 local function PollQueuedNextMeleeSpell(now)
     if not IsCurrentSpell then return end
     local ids = GetClassNextMeleeIds()
@@ -1332,29 +1335,36 @@ local function PollQueuedNextMeleeSpell(now)
         local ok, cur = pcall(IsCurrentSpell, sid)
         if ok and (not ns:IsSecret(cur)) and cur == true then
             ST.queuedNextMeleeId = sid
-            ST.queuedNextMeleeGraceUntil = now + 3.60
+            ST.queuedNextMeleeLit = true
+            ST.queuedNextMeleeGraceUntil = 0
             return
         end
     end
-    -- 若刚才排队的技能突然不再点亮（挥刀结算瞬间或手动取消），仅保留 0.14s 接住同帧物理伤害，绝不长期残留！
-    if ST.queuedNextMeleeId and ST.queuedNextMeleeGraceUntil > (now + 0.14) then
+    -- 若刚才点亮排队的技能刚刚熄灭（挥刀结算瞬间），开放 0.14s 紧凑消费窗接住同帧真实物理伤害！
+    if ST.queuedNextMeleeId and ST.queuedNextMeleeLit then
+        ST.queuedNextMeleeLit = false
         ST.queuedNextMeleeGraceUntil = now + 0.14
+    elseif ST.queuedNextMeleeId and now > ST.queuedNextMeleeGraceUntil then
+        ST.queuedNextMeleeId = nil
+        ST.queuedNextMeleeGraceUntil = 0
     end
 end
 
 local function TryConsumeQueuedNextMelee(isSameTarget, isPhysicalDmg, now)
     PollQueuedNextMeleeSpell(now)
-    if not (isSameTarget and isPhysicalDmg and ST.queuedNextMeleeId) then
+    if not (isSameTarget and isPhysicalDmg and ST.queuedNextMeleeId and (not ST.queuedNextMeleeLit)) then
         return nil
     end
     if now <= ST.queuedNextMeleeGraceUntil then
         local sid = ST.queuedNextMeleeId
         ST.queuedNextMeleeId = nil
+        ST.queuedNextMeleeLit = false
         ST.queuedNextMeleeGraceUntil = 0
         ST.lastConsumedNextMeleeAt = now
         return sid
     end
     ST.queuedNextMeleeId = nil
+    ST.queuedNextMeleeLit = false
     ST.queuedNextMeleeGraceUntil = 0
     return nil
 end
@@ -2082,7 +2092,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local isSpellDmg     = isDmgTypeKnown and (damageType > 1)
 
                 PollQueuedNextMeleeSpell(now)
-                local hasQueuedNextMelee = (isSameTarget and isPhysicalDmg and ST.queuedNextMeleeId ~= nil and now <= ST.queuedNextMeleeGraceUntil)
+                local hasQueuedNextMelee = (isSameTarget and isPhysicalDmg and ST.queuedNextMeleeId ~= nil and (not ST.queuedNextMeleeLit) and now <= ST.queuedNextMeleeGraceUntil)
                 local hasPendingDirect = HasAnyPendingDirectSpell(now) or hasQueuedNextMelee
                 local hasOwnBurst      = (ST.lastSpellBurstId and (now - ST.lastSpellBurstTime) <= AOE_BURST_WINDOW)
                 local hasAoEPass       = (now - ST.lastAoEPassTime) <= 0.20
