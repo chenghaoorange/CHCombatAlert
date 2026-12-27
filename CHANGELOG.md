@@ -1,5 +1,16 @@
 # 更新日志 (Changelog)
 
+## v2.9.13 (2026-12-27)
+
+### 彻底修复伤害数字偶尔不带图标（空白/透明贴图）的问题
+- **根因**：
+  1. `Config.lua` 的 `ns:GetSpellIcon()` 未清洗 `0`、`""`、`false` 或 `Secret Value` 返回值（Lua 中 `0` 与 `""` 均为真值，导致 `or icon` 兜底失效，传入 `SetTexture` 后画出空白透明无图标数字）；
+  2. `Engine.lua` 的 `hasIcon` 仅判断 `opts.icon ~= nil`；
+  3. `CombatLog.lua` 的 `SOLO_FALLBACK` 单人零漏显兜底此前传了 `icon = nil`。
+- **修复**：
+  - 新增 `ns:IsValidIcon(tex)`（[Config.lua](file:///E:/aiwow/CHCombatAlert/Config.lua)），`GetSpellIcon` 与 `Engine.lua` 均严格校验合法正整数纹理 ID 或非空路径；
+  - `CombatLog.lua` 的 `SOLO_FALLBACK` 与 `outgoing` 终极兜底统一回退为合法默认攻击图标，确保每笔打怪伤害都清晰带图标（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua) / [Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）。
+
 ## v2.9.12 (2026-12-27)
 
 ### 恢复并加固硬件级 `StatusBar + SetClipsChildren` 零值裁剪门，彻底消灭 `[槌击] 0`

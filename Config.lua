@@ -4,7 +4,7 @@
 
 local ADDON_NAME, ns = ...
 ns.addonName = ADDON_NAME
-ns.version = "2.9.12"
+ns.version = "2.9.13"
 ns.DB_VERSION = 24
 
 -- 默认颜色表（RGBA：经过明度与对比度精调的现代奇幻高辨识度色板，暗背景通透不闷、亮背景雪地沙漠锐利不刺眼）
@@ -560,15 +560,24 @@ function ns:FormatMoney(copper)
     return table.concat(parts, "")
 end
 
--- 兼容新旧客户端的法术图标与名称获取
+-- 校验图标贴图是否合法（拦截 Secret / 0 / "" / false 等会导致真机显示空白透明图标的无效值）
+function ns:IsValidIcon(tex)
+    if tex == nil or tex == false or ns:IsSecret(tex) then return false end
+    local t = type(tex)
+    if t == "number" then return tex > 0 end
+    if t == "string" then return tex ~= "" end
+    return false
+end
+
+-- 兼容新旧客户端的法术图标与名称获取（严格清洗返回值，无效时统一返回 nil 供上层安全回退）
 function ns:GetSpellIcon(spellId)
     if not spellId or ns:IsSecret(spellId) then return nil end
     if C_Spell and C_Spell.GetSpellTexture then
         local ok, tex = pcall(C_Spell.GetSpellTexture, spellId)
-        if ok then return tex end
+        if ok and ns:IsValidIcon(tex) then return tex end
     elseif GetSpellTexture then
         local ok, tex = pcall(GetSpellTexture, spellId)
-        if ok then return tex end
+        if ok and ns:IsValidIcon(tex) then return tex end
     end
     return nil
 end

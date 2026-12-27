@@ -1,4 +1,4 @@
--- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.12)
+-- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.13)
 -- 特性：
 -- 1. SetFormattedText 单 FontString 原生渲染 Secret Value 前缀/后缀，严丝合缝零错位
 -- 2. 4 种轨迹风格（喷泉弧线 / 左右分流 / 烟花散射 / 经典直上）+ 数学一致的 2D 防碰撞推开
@@ -1302,7 +1302,8 @@ function ns:AddMessage(opts)
         end
     end
 
-    local hasIcon = (ns.db.showIcons and opts.icon ~= nil)
+    local validIcon = (ns.IsValidIcon and ns:IsValidIcon(opts.icon)) or (not ns.IsValidIcon and opts.icon ~= nil and opts.icon ~= false and opts.icon ~= 0 and opts.icon ~= "")
+    local hasIcon = (ns.db.showIcons and validIcon)
     item.hasIcon = hasIcon
     if hasIcon then
         item.icon:SetTexture(opts.icon)

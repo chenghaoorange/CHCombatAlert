@@ -2254,10 +2254,11 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                             matchTag = "REFLECT_AURA"
                         elseif IsSoloExclusiveTarget(unitTarget, isSameTarget, inCombat) then
                             -- 8.8 【方案 A · 智能单人零漏显兜底】：单刷且目标正在打自己/宠物时，
-                            -- 任何未知饰品特效/武器触发/新技能/额外攻击全部放行显示，绝不漏伤！
-                            icon = nil
+                            -- 任何未知饰品特效/武器触发/新技能/额外攻击全部放行显示，并附带默认攻击图标避免空白无图标数字！
+                            icon = ns:GetAutoAttackIcon()
                             isStream = true
                             fontScale = 0.86
+                            iconScale = 0.84
                             alphaMult = 0.94
                             matchTag = "SOLO_FALLBACK"
                         elseif ns.db.filterOthers then
@@ -2296,6 +2297,11 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local outSuffix = ""
                 if ns.db.showMisses and (flag == "BLOCK" or flag == "RESIST" or (flag == "ABSORB" and ns.db.showAbsorbs)) then
                     outSuffix = GetCombatMitigationSuffix(flag, false)
+                end
+
+                -- 终极图标有效性兜底：绝不向 outgoing 伤害传递 0 / "" / false / Secret 等无效贴图（杜绝无图标空白数字！）
+                if not (ns.IsValidIcon and ns:IsValidIcon(icon)) then
+                    icon = ns:GetAutoAttackIcon()
                 end
 
                 local emittedItem = ns:AddMessage({
