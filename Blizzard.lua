@@ -3,7 +3,7 @@
 
 local _, ns = ...
 
--- WoW Forever (16001) 及经典/正式服通用 CVar 列表
+-- WoW Forever (16001) 及经典/正式服通用 CVar 列表（补齐所有可能漏出无图标黄字/绿字的伤害与治疗 CVar）
 local TARGET_CVARS = {
     "enableFloatingCombatText",
     "floatingCombatTextCombatDamage_v2",
@@ -11,12 +11,20 @@ local TARGET_CVARS = {
     "floatingCombatTextPetMeleeDamage_v2",
     "floatingCombatTextPetSpellDamage_v2",
     "floatingCombatTextCombatHealing_v2",
+    "floatingCombatTextCombatHealingAbsorbTarget_v2",
+    "floatingCombatTextCombatHealingAbsorbSelf_v2",
     -- 兼容旧版客户端不带 _v2 的名称
     "floatingCombatTextCombatDamage",
     "floatingCombatTextCombatLogPeriodicSpells",
     "floatingCombatTextPetMeleeDamage",
     "floatingCombatTextPetSpellDamage",
     "floatingCombatTextCombatHealing",
+    "floatingCombatTextCombatHealingAbsorbTarget",
+    "floatingCombatTextCombatHealingAbsorbSelf",
+    "floatingCombatTextSpellMechanics",
+    "floatingCombatTextSpellMechanicsOther",
+    "floatingCombatTextCombatState",
+    "floatingCombatTextReactives",
 }
 
 local waiting = false

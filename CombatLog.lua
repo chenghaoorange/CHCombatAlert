@@ -34,6 +34,8 @@ local ST = {
     queuedNextMeleeGraceUntil = 0,
     queuedNextMeleeId         = nil,
     queuedNextMeleeLit        = false,
+    lastWordSpellId           = nil,
+    lastWordSpellAt           = 0,
 }
 
 local eventFrame = CreateFrame("Frame", "CHCombatAlert_CombatLogFrame")
@@ -521,7 +523,8 @@ local function EmitCombatWord(track, code, xOffset, fontScale, icon, extraOpts)
     if not label then return end
     local now = GetTime()
     local key = (track or "alerts") .. ":" .. label
-    if key == lastAlertKey and (now - lastAlertTime) < 0.55 then
+    local dedupWin = (track == "outgoing" and code == "IMMUNE") and 1.15 or 0.60
+    if key == lastAlertKey and (now - lastAlertTime) < dedupWin then
         return
     end
     lastAlertKey = key
@@ -2474,14 +2477,19 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     if matchedSpellId then
                         if matchedSpellId == ST.lastAnySpellCastId then ST.lastAnySpellCastId = nil end
                         CancelPendingDirectSpell(matchedSpellId)
-                        -- 核心抑制：若非 DoT 控制技能（如【重击 Bash】）已在目标身上成功挂上 Debuff，
-                        -- 直接静默跳过冗余的 IMMUNE/RESIST/MISS 子效果（绝不弹出误导的“[重击] 免疫！”或“[重击] 未命中！”）。
-                        if (action == "IMMUNE" or action == "RESIST" or action == "MISS")
-                            and (not IsDoTOrChannelSpell(matchedSpellId))
-                            and UnitHasAppliedSpellDebuff(unitTarget, isSameTarget, matchedSpellId)
-                        then
-                            Dbg("SUPPRESS_SUBEFFECT_" .. tostring(action) .. " spellId=" .. tostring(matchedSpellId))
-                            return
+                        -- 同一非 DoT 控制技能（如【重击 Bash】）1.25s 内只允许触发 1 次 IMMUNE/RESIST/MISS，
+                        -- 彻底杜绝子效果双发或客户端镜像导致的两个一模一样的“[重击] 免疫！”刷屏！
+                        if (action == "IMMUNE" or action == "RESIST" or action == "MISS") and (not IsDoTOrChannelSpell(matchedSpellId)) then
+                            if ST.lastWordSpellId == matchedSpellId and (now - ST.lastWordSpellAt) < 1.25 then
+                                Dbg("DEDUP_WORD_SPELL spellId=" .. tostring(matchedSpellId))
+                                return
+                            end
+                            if UnitHasAppliedSpellDebuff(unitTarget, isSameTarget, matchedSpellId) then
+                                Dbg("SUPPRESS_SUBEFFECT_" .. tostring(action) .. " spellId=" .. tostring(matchedSpellId))
+                                return
+                            end
+                            ST.lastWordSpellId = matchedSpellId
+                            ST.lastWordSpellAt = now
                         end
                     end
                     local wordIcon = (not isMeleeWord and not fromSwing and matchedSpellId and ns:GetSpellIcon(matchedSpellId)) or nil
