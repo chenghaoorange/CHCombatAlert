@@ -622,7 +622,7 @@ local EXACT_NON_DAMAGE_NAMES = {
     ["闪现"] = true, ["唤醒"] = true, ["沉默"] = true, ["恐惧"] = true, ["放逐"] = true,
     ["诱惑"] = true, ["感知"] = true, ["假死"] = true, ["威慑"] = true, ["逃脱"] = true,
     ["误导"] = true, ["妖术"] = true, ["风剪"] = true, ["开锁"] = true, ["扰乱"] = true,
-    ["偷袭"] = true, ["肾击"] = true, ["冷血"] = true, ["冲动"] = true, ["佯攻"] = true,
+    ["偷袭"] = true, ["肾击"] = true, ["重击"] = true, ["冷血"] = true, ["冲动"] = true, ["佯攻"] = true,
     ["切割"] = true, ["浩劫"] = true, ["援护"] = true, ["冲锋"] = true, ["拦截"] = true,
     ["伺机待发"] = true, ["预谋"] = true, ["暗影步"] = true, ["英勇"] = true,
     ["Berserking"] = true, ["Sprint"] = true, ["Evasion"] = true, ["Vanish"] = true,
@@ -630,7 +630,7 @@ local EXACT_NON_DAMAGE_NAMES = {
     ["Taunt"] = true, ["Recklessness"] = true, ["Blink"] = true, ["Evocation"] = true,
     ["Silence"] = true, ["Fear"] = true, ["Banish"] = true, ["Feign Death"] = true,
     ["Deterrence"] = true, ["Disengage"] = true, ["Misdirection"] = true, ["Hex"] = true,
-    ["Wind Shear"] = true, ["Distract"] = true, ["Cheap Shot"] = true, ["Kidney Shot"] = true,
+    ["Wind Shear"] = true, ["Distract"] = true, ["Cheap Shot"] = true, ["Kidney Shot"] = true, ["Bash"] = true,
     ["Cold Blood"] = true, ["Adrenaline Rush"] = true, ["Feint"] = true, ["Slice and Dice"] = true,
     ["Preparation"] = true, ["Premeditation"] = true, ["Shadowstep"] = true, ["Havoc"] = true,
     ["Charge"] = true, ["Intercept"] = true, ["Intervene"] = true, ["Heroism"] = true,
@@ -1069,6 +1069,31 @@ local function GuessSpellSchool(spellId)
         return 8 -- 自然
     elseif name:find("奥术", 1, true) or name:find("魔爆", 1, true) or name:find("月火", 1, true) or name:find("星", 1, true) or name:find("Arcane", 1, true) or name:find("Moonfire", 1, true) or name:find("Star", 1, true) then
         return 64 -- 奥术
+    elseif name:find("重击", 1, true) or name:find("槌击", 1, true) or name:find("锤击", 1, true)
+        or name:find("横扫", 1, true) or name:find("挥击", 1, true) or name:find("割伤", 1, true)
+        or name:find("原始撕咬", 1, true) or name:find("爪击", 1, true) or name:find("撕碎", 1, true)
+        or name:find("斜掠", 1, true) or name:find("割裂", 1, true) or name:find("凶猛撕咬", 1, true)
+        or name:find("痛击", 1, true) or name:find("突袭", 1, true) or name:find("野性冲锋", 1, true)
+        or name:find("低吼", 1, true) or name:find("挫志", 1, true) or name:find("挑战咆哮", 1, true)
+        or name:find("英勇打击", 1, true) or name:find("顺劈", 1, true) or name:find("致死打击", 1, true)
+        or name:find("旋风斩", 1, true) or name:find("嗜血", 1, true) or name:find("破甲", 1, true)
+        or name:find("盾牌猛击", 1, true) or name:find("复仇", 1, true) or name:find("压制", 1, true)
+        or name:find("斩杀", 1, true) or name:find("断筋", 1, true) or name:find("冲锋", 1, true)
+        or name:find("拦截", 1, true) or name:find("拳击", 1, true) or name:find("嘲讽", 1, true)
+        or name:find("邪恶攻击", 1, true) or name:find("背刺", 1, true) or name:find("剔骨", 1, true)
+        or name:find("肾击", 1, true) or name:find("偷袭", 1, true) or name:find("脚踢", 1, true)
+        or name:find("毁伤", 1, true) or name:find("刀扇", 1, true) or name:find("绞喉", 1, true)
+        or name:find("凿击", 1, true) or name:find("瞄准射击", 1, true) or name:find("多重射击", 1, true)
+        or name:find("稳固射击", 1, true) or name:find("猛禽一击", 1, true) or name:find("摔绊", 1, true)
+        or name:find("Bash", 1, true) or name:find("Maul", 1, true) or name:find("Swipe", 1, true)
+        or name:find("Lacerate", 1, true) or name:find("Primal Bite", 1, true) or name:find("Shred", 1, true)
+        or name:find("Rake", 1, true) or name:find("Rip", 1, true) or name:find("Ferocious Bite", 1, true)
+        or name:find("Growl", 1, true) or name:find("Heroic Strike", 1, true) or name:find("Cleave", 1, true)
+        or name:find("Mortal Strike", 1, true) or name:find("Whirlwind", 1, true) or name:find("Sunder", 1, true)
+        or name:find("Pummel", 1, true) or name:find("Kick", 1, true) or name:find("Kidney Shot", 1, true)
+        or name:find("Cheap Shot", 1, true) or name:find("Mutilate", 1, true) or name:find("Raptor Strike", 1, true)
+    then
+        return 1 -- 物理（防止重击等物理控制技能返回 nil 通配认领队友的冰霜/暗影/自然等魔法免疫！）
     end
     return nil
 end
@@ -1076,6 +1101,58 @@ end
 local function IsTravelSpell(spellId)
     if not spellId or ns:IsSecret(spellId) then return false end
     return MatchKeywords(ns:GetSpellName(spellId), TRAVEL_SPELL_KEYWORDS)
+end
+
+-- 根据法术是否有远程飞行弹道返回精确的未命中/抵抗/免疫匹配窗口：
+-- 远程弹道技能保留 1.25s 飞行时间；近战瞬发技能（如重击/低吼/脚踢）同帧结算，收紧至 0.28s 防止拍晕怪后吸走队友免疫！
+local function GetSpellMissMatchWindow(spellId)
+    if spellId and IsTravelSpell(spellId) then
+        return 1.25
+    end
+    return 0.28
+end
+
+-- 检查目标身上是否已经成功挂上了该技能的 Debuff（解决熊德【重击 Bash】双子效果：
+-- 子效果1“昏迷”已成功把怪打晕，但子效果2“打断施法”对免疫打断怪同帧报出冗余 IMMUNE 的假免疫提示！）
+local function UnitHasAppliedSpellDebuff(unit, isSameTarget, spellId)
+    if not spellId or ns:IsSecret(spellId) then return false end
+    local targetSpellName = ns:GetSpellName(spellId)
+    if ns:IsSecret(targetSpellName) or type(targetSpellName) ~= "string" or targetSpellName == "" then
+        targetSpellName = nil
+    end
+
+    local function CheckUnit(u)
+        if not u then return false end
+        if not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) and not UnitDebuff then
+            return false
+        end
+        for i = 1, 40 do
+            local aName, aSpellId
+            if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+                local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, u, i, "HARMFUL")
+                if ok and type(aura) == "table" then
+                    aName, aSpellId = aura.name, aura.spellId
+                else
+                    break
+                end
+            elseif UnitDebuff then
+                local n, _, _, _, _, _, _, _, _, sid = UnitDebuff(u, i)
+                if not n then break end
+                aName, aSpellId = n, sid
+            end
+            if aSpellId and (not ns:IsSecret(aSpellId)) and aSpellId == spellId then
+                return true
+            end
+            if targetSpellName and aName and (not ns:IsSecret(aName)) and aName == targetSpellName then
+                return true
+            end
+        end
+        return false
+    end
+
+    if CheckUnit(unit) then return true end
+    if isSameTarget and unit ~= "target" and CheckUnit("target") then return true end
+    return false
 end
 
 -- 下一次近战替换型技能（槌击 / 英勇打击 / 顺劈斩 / 猛禽一击）：
@@ -2079,10 +2156,11 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     totalActiveSlots))
             elseif (flag == "ABSORB" or flag == "BLOCK" or flag == "RESIST") and ns.db.showMisses then
                 local isDmgTypeKnown = (not ns:IsSecret(damageType) and type(damageType) == "number")
-                local isSpellDmg     = isDmgTypeKnown and (damageType > 1)
+                local isPhysicalDmg  = isDmgTypeKnown and (damageType == 1)
                 local hasOwnSpell    = HasAnyPendingDirectSpell(now)
-                local hasAnySpell    = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= 1.20)
-                local hasOwnSwing    = ((not isSpellDmg) and CheckPlayerAutoSwingReady(now))
+                local anyWindow      = GetSpellMissMatchWindow(lastAnySpellCastId)
+                local hasAnySpell    = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= anyWindow)
+                local hasOwnSwing    = (isPhysicalDmg and CheckPlayerAutoSwingReady(now))
                 local allowFlag = false
                 local matchedSpellId = nil
                 local fromSwing = false
@@ -2109,7 +2187,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                             allowFlag = true; matchedSpellId = channelSpellId
                         end
                     end
-                    if (not allowFlag) and hasOwnSwing then
+                    if (not allowFlag) and flag ~= "RESIST" and hasOwnSwing then
                         allowFlag = true; fromSwing = true
                     end
                 end
@@ -2135,10 +2213,13 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
         elseif ns.db.showMisses and (isTargetUnit or isTargetPlate) then
             local label = ACTION_LABELS[action]
             if label then
+                local isSameTarget   = (isTargetUnit or isTargetPlate)
                 local isDmgTypeKnown = (not ns:IsSecret(damageType) and type(damageType) == "number")
+                local isPhysicalDmg  = isDmgTypeKnown and (damageType == 1)
                 local isSpellDmg     = isDmgTypeKnown and (damageType > 1)
                 local hasOwnSpell    = HasAnyPendingDirectSpell(now)
-                local hasAnySpell    = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= 1.20)
+                local anyWindow      = GetSpellMissMatchWindow(lastAnySpellCastId)
+                local hasAnySpell    = (lastAnySpellCastId and (now - lastAnySpellCastTime) <= anyWindow)
                 local hasOwnSwing    = ((not isSpellDmg) and CheckPlayerAutoSwingReady(now))
                 -- 物理近战专属动作（躲闪/招架/格挡/偏斜）：仅玩家本人刚发起平砍时才显示，
                 -- 彻底过滤团本/队伍里其他近战玩家打出的躲闪/招架/格挡！
@@ -2154,7 +2235,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     end
                 else
                     -- 法术/通用动作（MISS/RESIST/IMMUNE/EVADE/REFLECT）：
-                    -- 严格校验属性系别 + 一次性消费，绝不把队伍里连续弹出的“免疫！/未命中！”贴上自己刚才按的技能图标！
+                    -- 严格校验属性系别 + 动态弹道窗口 + 一次性消费，绝不把队伍里弹出的“免疫！/未命中！”贴上自己刚才按的技能图标！
                     if hasOwnSpell then
                         local topId = pendingDirectSpells[1] and pendingDirectSpells[1].spellId or nil
                         local topSchool = topId and GuessSpellSchool(topId) or nil
@@ -2174,7 +2255,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                             allowWord = true; matchedSpellId = channelSpellId
                         end
                     end
-                    if (not allowWord) and hasOwnSwing then
+                    if (not allowWord) and action ~= "RESIST" and isPhysicalDmg and hasOwnSwing then
                         allowWord = true
                         fromSwing = true
                     end
@@ -2185,6 +2266,12 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     if matchedSpellId then
                         if matchedSpellId == lastAnySpellCastId then lastAnySpellCastId = nil end
                         CancelPendingDirectSpell(matchedSpellId)
+                        -- 核心抑制：若目标身上已经成功挂上了该技能的 Debuff（例如【重击 Bash】已把怪打晕，但重击自带的
+                        -- 第 2 个“打断施法”子效果对免疫打断怪同帧触发了冗余 IMMUNE），直接静默跳过，不再弹出误导的“免疫！”！
+                        if (action == "IMMUNE" or action == "RESIST") and UnitHasAppliedSpellDebuff(unitTarget, isSameTarget, matchedSpellId) then
+                            Dbg("SUPPRESS_SUBEFFECT_IMMUNE spellId=" .. tostring(matchedSpellId))
+                            return
+                        end
                     end
                     local wordIcon = (not isMeleeWord and not fromSwing and matchedSpellId and ns:GetSpellIcon(matchedSpellId)) or nil
                     local isProminent = (action == "MISS" or action == "RESIST" or action == "IMMUNE" or action == "EVADE" or action == "REFLECT")
@@ -2194,7 +2281,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         isProminent and 0 or GetActionOffset(action),
                         isProminent and 0.98 or 0.88,
                         wordIcon,
-                        { plateUnit = (isPlate and unitTarget) or (isTargetUnit and "target") or nil, isMainTarget = (isTargetUnit or isTargetPlate) and true or false }
+                        { plateUnit = (isPlate and unitTarget) or (isTargetUnit and "target") or nil, isMainTarget = isSameTarget and true or false }
                     )
                 end
             end
