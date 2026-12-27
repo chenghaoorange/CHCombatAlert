@@ -1,4 +1,4 @@
--- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.6)
+-- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.7)
 -- 特性：
 -- 1. SetFormattedText 单 FontString 原生渲染 Secret Value 前缀/后缀，严丝合缝零错位
 -- 2. 4 种轨迹风格（喷泉弧线 / 左右分流 / 烟花散射 / 经典直上）+ 数学一致的 2D 防碰撞推开
@@ -28,43 +28,6 @@ local ceilingHolder   = nil -- 最高弹出位置全局基准锚点（血条高�
 local ceilingGuide    = nil -- 解锁轨道时显示的可拖动“最高弹出位置上限”标尺线
 local ceilingDragging = false
 local lastCeilingY    = nil
-
--- C++ 硬件级 StatusBar + SetClipsChildren 零伤害裁剪门（真机兼容 WoW Forever 16001 Secret Value！）
--- 原理：LuaCurveObject:Evaluate 在受限沙箱中不接受 Secret Number，而 StatusBar:SetValue 是原生 C++ Secret Sink：
--- 设置 MinMaxValues(0, 1) 并锚定 SetClipsChildren(true) 容器右边缘至 StatusBarTexture：
--- 当 rawAmount == 0（Secret 0）时填充宽度为 0px，图标与 "0" 被硬件 100% 裁空隐形；
--- 当 rawAmount >= 1 时填充率 100%，完整无损显示全部文字、阴影与技能图标！（保留带减免后缀的 "0 (吸收)"）
-local function ApplyZeroHideClip(item, rawAmount, hasMitigationSuffix)
-    local bar = item.zeroBar
-    local clip = item.clipFrame
-    if not clip then return end
-
-    if (not hasMitigationSuffix) and (not item.isWord) and rawAmount ~= nil and ns:IsSecret(rawAmount) and bar then
-        bar:ClearAllPoints()
-        bar:SetPoint("TOPLEFT", item, "TOPLEFT", -48, 36)
-        bar:SetPoint("BOTTOMRIGHT", item, "BOTTOMRIGHT", 48, -36)
-        bar:SetMinMaxValues(0, 1)
-        bar:Show()
-        local barTex = bar.GetStatusBarTexture and bar:GetStatusBarTexture() or nil
-        local okVal = barTex and pcall(bar.SetValue, bar, rawAmount)
-        if okVal then
-            pcall(clip.SetClipsChildren, clip, true)
-            clip:ClearAllPoints()
-            clip:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, 0)
-            clip:SetPoint("BOTTOMRIGHT", barTex, "BOTTOMRIGHT", 0, 0)
-            item._zeroClipActive = true
-            return
-        end
-    end
-
-    if item._zeroClipActive then
-        if bar then bar:Hide() end
-        pcall(clip.SetClipsChildren, clip, false)
-        clip:ClearAllPoints()
-        clip:SetAllPoints(item)
-        item._zeroClipActive = false
-    end
-end
 
 local animFrame = CreateFrame("Frame", "CHCombatAlert_AnimFrame", UIParent)
 animFrame:Hide()
@@ -379,33 +342,15 @@ local function AcquireItem(parentFrame)
     spawnBase:Hide()
     item.spawnBase = spawnBase
 
-    -- 隐形 Secret 0 硬件裁剪进度条与裁剪承载层（C++ StatusBar 驱动 SetClipsChildren）
-    local zeroBar = CreateFrame("StatusBar", nil, item)
-    zeroBar:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
-    zeroBar:SetStatusBarColor(0, 0, 0, 0)
-    zeroBar:SetAlpha(0)
-    zeroBar:SetMinMaxValues(0, 1)
-    zeroBar:Hide()
-    item.zeroBar = zeroBar
-
-    local clipFrame = CreateFrame("Frame", nil, item)
-    clipFrame:SetAllPoints(item)
-    pcall(clipFrame.SetClipsChildren, clipFrame, false)
-    if clipFrame.SetRoundLayoutToNearestPixel then
-        pcall(clipFrame.SetRoundLayoutToNearestPixel, clipFrame, true)
-    end
-    item.clipFrame = clipFrame
-    item._zeroClipActive = false
-
-    local iconBorder = clipFrame:CreateTexture(nil, "BORDER")
+    local iconBorder = item:CreateTexture(nil, "BORDER")
     iconBorder:SetColorTexture(0.05, 0.05, 0.08, 0.92)
     item.iconBorder = iconBorder
 
-    local icon = clipFrame:CreateTexture(nil, "ARTWORK")
+    local icon = item:CreateTexture(nil, "ARTWORK")
     icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     item.icon = icon
 
-    local text = clipFrame:CreateFontString(nil, "OVERLAY")
+    local text = item:CreateFontString(nil, "OVERLAY")
     text:SetFont(STANDARD_TEXT_FONT, 24, "")
     text:SetJustifyH("CENTER")
     text:SetJustifyV("MIDDLE")
@@ -422,18 +367,6 @@ local function ReleaseItem(item)
     if item.spawnBase then
         item.spawnBase:Hide()
         item.spawnBase:ClearAllPoints()
-    end
-    if item._zeroClipActive then
-        if item.zeroBar then
-            item.zeroBar:Hide()
-            item.zeroBar:ClearAllPoints()
-        end
-        if item.clipFrame then
-            pcall(item.clipFrame.SetClipsChildren, item.clipFrame, false)
-            item.clipFrame:ClearAllPoints()
-            item.clipFrame:SetAllPoints(item)
-        end
-        item._zeroClipActive = false
     end
     item.icon:SetTexture(nil)
     item.text:SetText("")
@@ -1268,8 +1201,6 @@ function ns:AddMessage(opts)
     local face = ns.db.fontFace or STANDARD_TEXT_FONT
     item.text:SetFont(face, renderFontSize, flags)
     local estUnits = ApplyItemText(item.text, opts, item.isSecret)
-    local hasMitigationSuffix = (type(opts.suffix) == "string" and opts.suffix ~= "")
-    ApplyZeroHideClip(item, opts.rawAmount, hasMitigationSuffix)
 
     if trackKey == "incoming" then
         item.text:SetTextColor(r, g, b, a)

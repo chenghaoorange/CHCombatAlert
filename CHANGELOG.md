@@ -1,5 +1,11 @@
 # 更新日志 (Changelog)
 
+## v2.9.7 (2026-12-27)
+
+### 紧急修复：彻底解决所有伤害数字与受击数字被隐身不显示的问题
+- **根因**：`v2.9.1` 引入的 `zeroBar` (`StatusBar`) + `clipFrame` (`SetClipsChildren`) 硬件裁剪门在无限服 (`16001`) 真机副本战斗中，对所有带 `rawAmount` 的 Secret Value 伤害（输出与自身受击）错误产生了 `0px` 裁剪宽度，导致所有伤害数字与图标被整块裁空隐形，只剩下绕过裁剪门的 `未命中` 文字可见。
+- **修复（[Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）**：彻底移除 `zeroBar` / `clipFrame` 裁剪层，恢复 `iconBorder`、`icon`、`text` 直接挂载在 `item` 上渲染，确保 **100% 每一笔输出与受击伤害立刻恢复正常高清显示**（`v2.9.1` 的 `CURRENT_SPELL_CAST_CHANGED` 实时槌击排队锁定与同帧热升级、以及 `v2.9.6` 的零闭包性能优化全部保留）。
+
 ## v2.9.6 (2026-12-27)
 
 ### 团本性能优化：零闭包渲染循环、按职业裁剪轮询与光环节流
