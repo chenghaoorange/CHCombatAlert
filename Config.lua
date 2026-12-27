@@ -4,8 +4,8 @@
 
 local ADDON_NAME, ns = ...
 ns.addonName = ADDON_NAME
-ns.version = "2.9.10"
-ns.DB_VERSION = 23
+ns.version = "2.9.11"
+ns.DB_VERSION = 24
 
 -- 默认颜色表（RGBA：经过明度与对比度精调的现代奇幻高辨识度色板，暗背景通透不闷、亮背景雪地沙漠锐利不刺眼）
 ns.Colors = {
@@ -151,10 +151,10 @@ ns.Presets = {
         name = "均衡",
         desc = "饱满醒目、五级主次分明，远程与近战皆宜的黄金默认尺寸",
         settings = {
-            fontSize     = 36,
+            fontSize     = 42,
             critScale    = 1.50,
             iconScale    = 0.88,
-            lineSpacing  = 43,
+            lineSpacing  = 50,
             scrollSpeed  = 0.96,
             duration     = 1.38,
             scrollHeight = 126,
@@ -173,10 +173,10 @@ ns.Presets = {
         name = "大字",
         desc = "巨幕级视觉张力，适合 2K/4K 高分辨率大屏远距视角",
         settings = {
-            fontSize     = 42,
+            fontSize     = 46,
             critScale    = 1.55,
             iconScale    = 0.90,
-            lineSpacing  = 50,
+            lineSpacing  = 55,
             scrollSpeed  = 0.94,
             duration     = 1.46,
             scrollHeight = 138,
@@ -223,10 +223,10 @@ ns.Defaults = {
     fontFace         = STANDARD_TEXT_FONT,
     alpha            = 1.0,
     globalScale      = 1.00,       -- 整体大小总缩放倍率（0.50x ~ 2.00x，一键等比缩放所有字号/图标/间距）
-    fontSize         = 36,
+    fontSize         = 42,
     critScale        = 1.50,
     iconScale        = 0.88,
-    lineSpacing      = 43,
+    lineSpacing      = 50,
     scrollSpeed      = 0.96,
     duration         = 1.38,
     scrollHeight     = 126,
@@ -396,6 +396,17 @@ function ns:InitDB()
                 else
                     ns.db.scrollHeight = 126
                 end
+            end
+        end
+        if prevVersion < 24 then
+            -- v2.9.11：均衡预设字号升至 42px（行距 50），大号预设升至 46px（行距 55）
+            if ns.db.preset == "large" then
+                ns.db.fontSize    = 46
+                ns.db.lineSpacing = 55
+            elseif ns.db.preset == "balanced" or not ns.db.preset then
+                ns.db.preset      = "balanced"
+                ns.db.fontSize    = 42
+                ns.db.lineSpacing = 50
             end
         end
         if ns.db.outlineMode == nil then

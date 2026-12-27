@@ -312,14 +312,14 @@ function ns:InitOptions()
         local btn = CreateStyledButton(p1, info.name, 94, 24, function()
             ns:ApplyPreset(key)
             ns:RefreshOptions()
-            ns:Print(string.format("已应用预设：【%s】（字号 %dpx · 整体缩放 100%%）", info.name, ns.db.fontSize or 36))
+            ns:Print(string.format("已应用预设：【%s】（字号 %dpx · 整体缩放 100%%）", info.name, ns.db.fontSize or 42))
         end, "预设：" .. info.name, info.desc)
         btn:SetPoint("TOPLEFT", 4 + (idx - 1) * 100, -22)
         panel.presetButtons[key] = btn
     end
 
     local function FormatGlobalScale(v)
-        local eff = math.floor(((ns.db and ns.db.fontSize) or 36) * (v or 1.0) + 0.5)
+        local eff = math.floor(((ns.db and ns.db.fontSize) or 42) * (v or 1.0) + 0.5)
         return string.format("|cFFFFD100%d%%|r (%dpx)", math.floor((v or 1.0) * 100 + 0.5), eff)
     end
 
