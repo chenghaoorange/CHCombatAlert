@@ -1,4 +1,4 @@
--- CHCombatAlert 滚动动画与轨道管理引擎 (v2.5.0)
+-- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.0)
 -- 特性：
 -- 1. SetFormattedText 单 FontString 原生渲染 Secret Value 前缀/后缀，严丝合缝零错位
 -- 2. 4 种轨迹风格（喷泉弧线 / 左右分流 / 烟花散射 / 经典直上）+ 数学一致的 2D 防碰撞推开
@@ -50,10 +50,10 @@ local function GetZeroHideCurve()
     return zeroHideCurve
 end
 
--- 将 0 值原生透明度应用到子控件（父容器继续跑淡入淡出动画，互不干扰）
-local function ApplyZeroHideAlpha(item, rawAmount)
+-- 将 0 值原生透明度应用到子控件（仅针对无减免后缀的纯空 0 事件，保留 "0 (吸收)" 等有效护盾反馈！）
+local function ApplyZeroHideAlpha(item, rawAmount, hasMitigationSuffix)
     local alphaVal = 1
-    if rawAmount ~= nil and ns:IsSecret(rawAmount) then
+    if (not hasMitigationSuffix) and rawAmount ~= nil and ns:IsSecret(rawAmount) then
         local curve = GetZeroHideCurve()
         if curve and curve.Evaluate then
             local ok, res = pcall(curve.Evaluate, curve, rawAmount)
@@ -387,7 +387,7 @@ local function AcquireItem(parentFrame)
     item.iconBorder = iconBorder
 
     local icon = item:CreateTexture(nil, "ARTWORK")
-    icon:SetTexCoord(0.09, 0.91, 0.09, 0.91)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     item.icon = icon
 
     local text = item:CreateFontString(nil, "OVERLAY")
@@ -403,6 +403,7 @@ local function ReleaseItem(item)
     item:Hide()
     item:ClearAllPoints()
     item:SetParent(UIParent)
+    if item.SetScale then item:SetScale(1.0) end
     if item.spawnBase then
         item.spawnBase:Hide()
         item.spawnBase:ClearAllPoints()
@@ -414,6 +415,8 @@ local function ReleaseItem(item)
     item.iconBorder:SetAlpha(1)
     item.isSecret = false
     item.isWord = false
+    item.isStream = false
+    item.animScale = 1.0
     item.fontFlags = nil
     item.lastFontSize = nil
     item.staticFont = false
@@ -495,14 +498,15 @@ local function EvalTrajectory(item, progress)
 end
 
 -- 根据当前字号与宽度重新布局条目内部元素
--- 黄金设计准则：暴击字号显著放大以突出主角数字，但图标尺寸解耦克制（仅微放大至 1.10x 封顶），彻底告别遮挡画面的巨型图标！
+-- 黄金设计准则：暴击字号显著放大以突出主角数字，但图标尺寸解耦克制（仅微放大至 1.12x 封顶），彻底告别遮挡画面的巨型图标！
 local function LayoutItem(item, curFontSize)
     local iconScale = ((ns.db and ns.db.iconScale) or 0.85) * (item.iconBoost or 1.0)
     local iconRefFont = curFontSize
     if item.isCrit and item.baseFontSize and item.baseFontSize > 0 then
-        iconRefFont = math.min(curFontSize, item.baseFontSize * 1.10)
+        iconRefFont = math.min(curFontSize, item.baseFontSize * 1.12)
     end
     local iconSize = math.max(12, math.floor(iconRefFont * iconScale + 0.5))
+    local gap = math.max(4, math.floor(curFontSize * 0.16 + 0.5))
     local hasIcon = item.hasIcon
     local textWidth = item.textWidthBase * (curFontSize / item.baseFontSize)
     local iconSide = (ns.db and ns.db.iconSide) or "LEFT"
@@ -512,7 +516,7 @@ local function LayoutItem(item, curFontSize)
     item.text:ClearAllPoints()
 
     local anchor = "CENTER"
-    local totalWidth = (hasIcon and (iconSize + ICON_GAP) or 0) + textWidth
+    local totalWidth = (hasIcon and (iconSize + gap) or 0) + textWidth
     local frameW = math.max(30, totalWidth + 4)
     local frameH = math.max(18, curFontSize + 4)
     item.totalWidth = frameW
@@ -539,75 +543,88 @@ local function LayoutItem(item, curFontSize)
 
         if iconSide == "RIGHT" then
             item.text:SetPoint("LEFT", item, anchor, startX, 0)
-            item.iconBorder:SetPoint("LEFT", item, anchor, startX + textWidth + ICON_GAP, 0)
+            item.iconBorder:SetPoint("LEFT", item, anchor, startX + textWidth + gap, 0)
             item.icon:SetPoint("CENTER", item.iconBorder, "CENTER", 0, 0)
         else
             item.iconBorder:SetPoint("LEFT", item, anchor, startX, 0)
             item.icon:SetPoint("CENTER", item.iconBorder, "CENTER", 0, 0)
-            item.text:SetPoint("LEFT", item.iconBorder, "RIGHT", ICON_GAP, 0)
+            item.text:SetPoint("LEFT", item.iconBorder, "RIGHT", gap, 0)
         end
     else
         item.text:SetPoint(anchor, item, anchor, 0, 0)
     end
 end
 
--- 计算单个条目当前帧的字体大小、高光闪现与余弦柔和淡出
+-- 计算单个条目当前帧的 GPU 硬件级平滑弹性缩放、高光脉冲与余弦柔和淡出
+-- 核心视觉升级：字体在出生时按峰值清晰度一次性光栅化，动画全程通过 GPU SetScale 连续浮点缩放，144Hz 丝滑零台阶抖动！
 local function StepItemVisuals(item, progress, baseAlpha)
+    local animScale = 1.0
     if not item.staticFont then
-        local fontSize = item.baseFontSize
         if item.isCrit then
-            local peak = item.critScale or 1.45
-            if progress < 0.07 then
-                local t = progress / 0.07
-                fontSize = item.baseFontSize * (0.76 + (peak * 1.14 - 0.76) * t)
-            elseif progress < 0.16 then
-                local t = (progress - 0.07) / 0.09
-                fontSize = item.baseFontSize * (peak * 1.14 - (peak * 0.14) * t)
+            if progress < 0.065 then
+                local t = progress / 0.065
+                local easeOut = 1 - (1 - t) * (1 - t)
+                animScale = 0.58 + (1.16 - 0.58) * easeOut
+            elseif progress < 0.17 then
+                local t = (progress - 0.065) / 0.105
+                local smooth = 0.5 * (1.0 - math.cos(t * math.pi))
+                animScale = 1.16 - 0.16 * smooth
             else
-                fontSize = item.baseFontSize * peak
+                animScale = 1.00
             end
-            -- 暴击入场前 18% 亮白高光脉冲平滑融回纯正属性原色，清透有打击感且无任何杂框
+            -- 暴击入场前 20% 亮白高光笔芯脉冲（连同图标亮边同步闪现），平滑融回纯正饱满属性原色
             if item.baseR then
-                if progress < 0.18 then
-                    local flash = (1.0 - progress / 0.18) * 0.42
-                    local cr = item.baseR + (1.0 - item.baseR) * (0.12 + flash)
-                    local cg = item.baseG + (1.0 - item.baseG) * (0.12 + flash)
-                    local cb = item.baseB + (1.0 - item.baseB) * (0.12 + flash)
+                if progress < 0.20 then
+                    local flash = ((1.0 - progress / 0.20) ^ 1.3) * 0.48
+                    local cr = item.baseR + (1.0 - item.baseR) * (0.08 + flash)
+                    local cg = item.baseG + (1.0 - item.baseG) * (0.08 + flash)
+                    local cb = item.baseB + (1.0 - item.baseB) * (0.08 + flash)
                     item.text:SetTextColor(cr, cg, cb, item.baseA or 1.0)
+                    if item.hasIcon then
+                        item.iconBorder:SetColorTexture(cr, cg, cb, 1.0)
+                    end
                 elseif not item.flashDone then
                     item.flashDone = true
-                    local cr = item.baseR + (1.0 - item.baseR) * 0.10
-                    local cg = item.baseG + (1.0 - item.baseG) * 0.10
-                    local cb = item.baseB + (1.0 - item.baseB) * 0.10
+                    local cr = item.baseR + (1.0 - item.baseR) * 0.06
+                    local cg = item.baseG + (1.0 - item.baseG) * 0.06
+                    local cb = item.baseB + (1.0 - item.baseB) * 0.06
                     item.text:SetTextColor(cr, cg, cb, item.baseA or 1.0)
+                    if item.hasIcon then
+                        item.iconBorder:SetColorTexture(item.baseR, item.baseG, item.baseB, 0.98)
+                    end
                 end
             end
-        else
-            -- 普通与 DoT 数字：克制沉稳的微弹性切入，避免多条跳字连续大幅闪烁晃眼
-            if progress < 0.07 then
-                local t = progress / 0.07
-                fontSize = item.baseFontSize * (0.85 + 0.21 * t)
-            elseif progress < 0.15 then
-                local t = (progress - 0.07) / 0.08
-                fontSize = item.baseFontSize * (1.06 - 0.06 * t)
+        elseif item.isStream then
+            -- 持续 DoT / 引导 / 平砍流：温润轻巧浮现，与主动直伤形成优雅动静对比
+            if progress < 0.08 then
+                local t = progress / 0.08
+                animScale = 0.90 + 0.10 * (1 - (1 - t) * (1 - t))
             else
-                fontSize = item.baseFontSize
+                animScale = 1.00
             end
-        end
-
-        local curFontSize = math.max(11, fontSize)
-        if not item.lastFontSize or math.abs(curFontSize - item.lastFontSize) >= 0.35 then
-            local flags = item.fontFlags or ns:GetFontFlags()
-            item.text:SetFont(ns.db.fontFace or STANDARD_TEXT_FONT, curFontSize, flags)
-            item.lastFontSize = curFontSize
-            LayoutItem(item, curFontSize)
+        else
+            -- 主动直伤与治疗：清脆微弹性切入
+            if progress < 0.065 then
+                local t = progress / 0.065
+                animScale = 0.82 + 0.24 * (1 - (1 - t) * (1 - t))
+            elseif progress < 0.14 then
+                local t = (progress - 0.065) / 0.075
+                animScale = 1.06 - 0.06 * (0.5 * (1.0 - math.cos(t * math.pi)))
+            else
+                animScale = 1.00
+            end
         end
     end
 
-    local fadeStart = (item.isCrit and item.critStyle == "sticky") and 0.70 or 0.66
+    item.animScale = animScale
+    if item.SetScale then
+        item:SetScale(animScale)
+    end
+
+    local fadeStart = (item.isCrit and item.critStyle == "sticky") and 0.72 or 0.66
     local alpha = 1.0
-    if progress < 0.06 then
-        alpha = progress / 0.06
+    if progress < 0.055 then
+        alpha = progress / 0.055
     elseif progress > fadeStart then
         local t = (progress - fadeStart) / (1.0 - fadeStart)
         -- 余弦曲线柔化淡出，像轻烟般自然消散
@@ -714,8 +731,9 @@ local function OnUpdate(_, elapsed)
                         item.useSpawnBase = false
                     end
 
-                    local w = item.totalWidth or 76
-                    local h = item.visualHeight or 26
+                    local sc = item.animScale or 1.0
+                    local w = (item.totalWidth or 76) * sc
+                    local h = (item.visualHeight or 26) * sc
                     table.insert(frameStates, {
                         item         = item,
                         targetHolder = targetHolder,
@@ -771,9 +789,10 @@ local function OnUpdate(_, elapsed)
                                     local curExtra = hi.item.extraOffset or 0
                                     local maxExtra = math.max(56, (hi.item.scrollHeight or 126) * 0.72)
                                     hi.curY = hi.curY + push
-                                    -- 将推开位移记忆进 extraOffset，保证后续帧平滑延续不回弹抖动，同时封顶防止无限顶上天际
-                                    if math.abs(curExtra + push * 0.85) <= maxExtra then
-                                        hi.item.extraOffset = curExtra + push * 0.85
+                                    -- 帧率无关的阻尼平滑记忆，让上方旧数字像水珠一样被温柔托举，消除生硬跳帧
+                                    local absorb = math.min(0.85, 1.0 - math.exp(-dt * 24))
+                                    if math.abs(curExtra + push * absorb) <= maxExtra then
+                                        hi.item.extraOffset = curExtra + push * absorb
                                     end
                                 end
                             end
@@ -783,21 +802,22 @@ local function OnUpdate(_, elapsed)
             end
         end
 
-        -- 第三阶段：统一提交最终像素锚点（支持最高弹出上限基座 ceilingHolder + C++ 顶边净空硬件钳制 spawnBase）
+        -- 第三阶段：统一提交最终像素锚点（换算 GPU SetScale 局部坐标补偿，确保缩放动画期间轨迹中心 100% 零偏移！）
         for sIdx = 1, #frameStates do
             local st = frameStates[sIdx]
             local item = st.item
+            local invScale = 1.0 / math.max(0.25, item.animScale or 1.0)
             pcall(function()
                 if item.useSpawnBase and item.spawnBase and st.targetHolder and st.targetHolder ~= holder and st.targetHolder ~= ceilingHolder then
                     item:ClearAllPoints()
-                    item:SetPoint(item.align, item.spawnBase, "BOTTOM", st.curX, st.curY)
+                    item:SetPoint(item.align, item.spawnBase, "BOTTOM", st.curX * invScale, st.curY * invScale)
                 elseif st.targetHolder then
                     local drawY = st.curY + (item.anchorOffsetY or 0)
                     if st.targetHolder == ceilingHolder and item.ceilingMaxRise and drawY > item.ceilingMaxRise then
                         drawY = item.ceilingMaxRise
                     end
                     item:ClearAllPoints()
-                    item:SetPoint(item.align, st.targetHolder, st.anchorPoint, st.curX, drawY)
+                    item:SetPoint(item.align, st.targetHolder, st.anchorPoint, st.curX * invScale, drawY * invScale)
                 end
             end)
         end
@@ -825,28 +845,33 @@ local function EstimateVisualUnits(str)
     return ascii + (nonAsciiBytes / 3) * 1.85
 end
 
--- 构造单 FontString 渲染文本（对 Secret Value 使用 SetFormattedText 原生组合前缀/后缀，零错位零报错）
+-- 构造单 FontString 渲染文本（对 Secret Value 使用 SetFormattedText 原生组合前缀/后缀，后缀采用浅银灰色阶微排版突出核心伤害数字）
 local function ApplyItemText(fontString, opts, isSecret)
     local prefix = (type(opts.prefix) == "string") and opts.prefix or ""
-    local suffix = (type(opts.suffix) == "string") and opts.suffix or ""
+    local rawSuffix = (type(opts.suffix) == "string") and opts.suffix or ""
+    local displaySuffix = rawSuffix
+    if rawSuffix ~= "" and not rawSuffix:find("|c", 1, true) then
+        displaySuffix = "|cFFD6DCE8" .. rawSuffix .. "|r"
+    end
     if opts.isCrit and ns.db and ns.db.critMark and not opts.isWord then
-        suffix = suffix .. "!"
+        rawSuffix = rawSuffix .. "!"
+        displaySuffix = displaySuffix .. "!"
     end
 
     if opts.format and opts.args then
         fontString:SetFormattedText(opts.format, unpack(opts.args))
         return EstimateVisualUnits(opts.format) + 4
     elseif isSecret then
-        if prefix ~= "" or suffix ~= "" then
-            fontString:SetFormattedText(prefix .. "%s" .. suffix, opts.text)
+        if prefix ~= "" or displaySuffix ~= "" then
+            fontString:SetFormattedText(prefix .. "%s" .. displaySuffix, opts.text)
         else
             fontString:SetText(opts.text)
         end
-        return EstimateVisualUnits(prefix) + EstimateVisualUnits(suffix) + 4.5
+        return EstimateVisualUnits(prefix) + EstimateVisualUnits(rawSuffix) + 4.5
     else
-        local full = prefix .. tostring(opts.text) .. suffix
+        local full = prefix .. tostring(opts.text) .. displaySuffix
         fontString:SetText(full)
-        return EstimateVisualUnits(full)
+        return EstimateVisualUnits(prefix .. tostring(opts.text) .. rawSuffix)
     end
 end
 
@@ -1172,9 +1197,10 @@ function ns:AddMessage(opts)
     item.xOffset = startX
     item.isSecret = (opts.isSecret == true) or ns:IsSecret(opts.text)
     item.isWord = isWord
+    item.isStream = (opts.isStream == true)
+    item.animScale = 1.0
     item.arcDir = arcDir
     item.arcAmp = arcAmp
-    item.lastFontSize = item.baseFontSize
     item.staticFont = (trackKey == "alerts" or trackKey == "gain" or isWord) and not item.isCrit
     item.flashDone = false
 
@@ -1191,37 +1217,42 @@ function ns:AddMessage(opts)
     local r, g, b, a = UnpackColor(opts.color)
     item.baseR, item.baseG, item.baseB, item.baseA = r, g, b, a
 
+    -- 一次性按稳定态峰值清晰字号完成字体光栅化，飞行全程由 GPU SetScale 驱动连续丝滑缩放！
+    local renderFontSize = item.isCrit and math.max(12, item.baseFontSize * item.critScale) or math.max(11, item.baseFontSize)
+    item.lastFontSize = renderFontSize
     local face = ns.db.fontFace or STANDARD_TEXT_FONT
-    item.text:SetFont(face, item.baseFontSize, flags)
+    item.text:SetFont(face, renderFontSize, flags)
     local estUnits = ApplyItemText(item.text, opts, item.isSecret)
-    ApplyZeroHideAlpha(item, opts.rawAmount)
+    local hasMitigationSuffix = (type(opts.suffix) == "string" and opts.suffix ~= "")
+    ApplyZeroHideAlpha(item, opts.rawAmount, hasMitigationSuffix)
 
     if trackKey == "incoming" then
         item.text:SetTextColor(r, g, b, a)
         item.text:SetShadowOffset(1.4, -1.4)
-        item.text:SetShadowColor(0.24, 0.00, 0.00, 0.95)
+        item.text:SetShadowColor(0.18, 0.01, 0.02, 0.96)
     elseif item.isCrit then
-        -- 暴击与高优触发：紧致深色混属性色微光投影 + 入场高光脉冲，无任何背景框
-        local initR = r + (1.0 - r) * 0.45
-        local initG = g + (1.0 - g) * 0.45
-        local initB = b + (1.0 - b) * 0.45
+        -- 暴击与高优触发：沉稳本系微光深邃投影 + 入场亮白高光笔芯脉冲，暗景有氛围、亮景雪地刀锋锐利
+        local initR = r + (1.0 - r) * 0.50
+        local initG = g + (1.0 - g) * 0.50
+        local initB = b + (1.0 - b) * 0.50
         item.text:SetTextColor(initR, initG, initB, a)
-        item.text:SetShadowOffset(1.4, -1.4)
-        item.text:SetShadowColor(r * 0.28, g * 0.28, b * 0.28, 0.94)
+        item.text:SetShadowOffset(1.5, -1.5)
+        item.text:SetShadowColor(r * 0.22, g * 0.22, b * 0.22, 0.96)
     else
         item.text:SetTextColor(r, g, b, a)
-        item.text:SetShadowOffset(1.2, -1.2)
-        item.text:SetShadowColor(0, 0, 0, 0.94)
+        item.text:SetShadowOffset(1.35, -1.35)
+        item.text:SetShadowColor(0.02, 0.02, 0.04, 0.96)
     end
 
-    -- 计算文字宽度（取 GetStringWidth 与 UTF-8 视觉宽度估算的安全较大值，彻底杜绝首帧未排版完导致宽度偏小）
+    -- 计算稳定态基准文字宽度（LayoutItem 内乘以 curFontSize/baseFontSize，此处存回 baseFontSize 等效宽）
+    local fontRatio = renderFontSize / math.max(1, item.baseFontSize)
     local minEstW = item.baseFontSize * math.max(1.6, estUnits * 0.54)
     if item.isSecret or (opts.format ~= nil) then
         item.textWidthBase = minEstW
     else
         local w = item.text:GetStringWidth()
         if w and not ns:IsSecret(w) and w > 0 then
-            item.textWidthBase = math.max(w, minEstW * 0.85)
+            item.textWidthBase = math.max(w / fontRatio, minEstW * 0.85)
         else
             item.textWidthBase = minEstW
         end
@@ -1233,9 +1264,10 @@ function ns:AddMessage(opts)
         item.icon:SetTexture(opts.icon)
         item.icon:Show()
         if item.isCrit then
-            item.iconBorder:SetColorTexture(r, g, b, 1.00)
+            item.iconBorder:SetColorTexture(1.0, 0.96, 0.86, 1.00)
         else
-            item.iconBorder:SetColorTexture(0.05, 0.05, 0.08, 0.92)
+            -- 普通图标采用深曜石混入本系微光细边，精致立体且与右侧属性色数字遥相呼应
+            item.iconBorder:SetColorTexture(0.06 + r * 0.26, 0.06 + g * 0.26, 0.09 + b * 0.26, 0.94)
         end
         item.iconBorder:Show()
     else
@@ -1243,16 +1275,14 @@ function ns:AddMessage(opts)
         item.iconBorder:Hide()
     end
 
-    local initLayoutSize = item.isCrit and (item.baseFontSize * item.critScale) or item.baseFontSize
-    LayoutItem(item, initLayoutSize)
-    if item.isCrit and not item.staticFont then
-        -- 预按暴击稳定态尺寸完成精确防碰撞测算后，恢复初始字号进入弹跳曲线
-        LayoutItem(item, item.baseFontSize)
-    end
+    LayoutItem(item, renderFontSize)
+    local initAnimScale = (not item.staticFont) and (item.isCrit and 0.58 or (item.isStream and 0.90 or 0.82)) or 1.0
+    item.animScale = initAnimScale
+    if item.SetScale then item:SetScale(initAnimScale) end
 
-    -- 在测量出真实像素宽高后执行自底向上级联防碰撞推开（彻底解决重叠！）
-    local estPeakW = item.isCrit and (item.totalWidth * 1.25) or item.totalWidth
-    local estPeakH = item.isCrit and (item.visualHeight * 1.32) or item.visualHeight
+    -- 在测量出真实稳定态像素宽高后执行自底向上级联防碰撞推开（彻底解决重叠！）
+    local estPeakW = item.isCrit and (item.totalWidth * 1.12) or item.totalWidth
+    local estPeakH = item.isCrit and (item.visualHeight * 1.14) or item.visualHeight
     ResolveAnchorCollisions(list, plateFrame, item.align, startX, startY, estPeakW, estPeakH, dirSign)
 
     item.anchorFrame = plateFrame
@@ -1260,6 +1290,7 @@ function ns:AddMessage(opts)
     item.anchorTopFallback = false
     item.useSpawnBase = false
 
+    local initScaleInv = 1.0 / math.max(0.25, item.animScale or 1.0)
     if plateFrame and plateFrame ~= ceilingHolder and item.spawnBase then
         -- C++ 原生顶边净空硬件双保险：
         -- 将隐形 spawnBase 的高度设为屏幕顶部保留高度 (1 - maxNormY) * uiH 并开启 SetClampedToScreen(true)，
@@ -1270,11 +1301,11 @@ function ns:AddMessage(opts)
         item.spawnBase:SetPoint("BOTTOM", plateFrame, "TOP", 0, plateLift)
         item.spawnBase:Show()
         item.useSpawnBase = true
-        item:SetPoint(item.align, item.spawnBase, "BOTTOM", startX, startY)
+        item:SetPoint(item.align, item.spawnBase, "BOTTOM", startX * initScaleInv, startY * initScaleInv)
     else
         local anchorTarget = plateFrame or track.holder
         local anchorPoint = (plateFrame and plateFrame ~= ceilingHolder) and "TOP" or "CENTER"
-        item:SetPoint(item.align, anchorTarget, anchorPoint, startX, startY + item.anchorOffsetY)
+        item:SetPoint(item.align, anchorTarget, anchorPoint, startX * initScaleInv, (startY + item.anchorOffsetY) * initScaleInv)
     end
     item:SetAlpha(alphaMult)
     table.insert(list, item)
@@ -1380,31 +1411,35 @@ function ns:AttachLivePreview(stageFrame)
         local face = ns.db.fontFace or STANDARD_TEXT_FONT
         local r, g, b, a = UnpackColor(color)
         item.baseR, item.baseG, item.baseB, item.baseA = r, g, b, a
-        item.text:SetFont(face, item.baseFontSize, flags)
+        item.isStream = s.isAuto and true or false
+        local renderSz = item.isCrit and (item.baseFontSize * item.critScale) or item.baseFontSize
+        item.lastFontSize = renderSz
+        item.text:SetFont(face, renderSz, flags)
         local formatted = ns:FormatNumber(s.num)
         local pOpts = { text = formatted, isCrit = s.isCrit }
         ApplyItemText(item.text, pOpts, false)
         if item.isCrit then
-            item.text:SetTextColor(r + (1.0 - r) * 0.40, g + (1.0 - g) * 0.40, b + (1.0 - b) * 0.40, a)
-            item.text:SetShadowOffset(1.3, -1.3)
-            item.text:SetShadowColor(r * 0.28, g * 0.28, b * 0.28, 0.94)
+            item.text:SetTextColor(r + (1.0 - r) * 0.48, g + (1.0 - g) * 0.48, b + (1.0 - b) * 0.48, a)
+            item.text:SetShadowOffset(1.4, -1.4)
+            item.text:SetShadowColor(r * 0.22, g * 0.22, b * 0.22, 0.95)
         else
             item.text:SetTextColor(r, g, b, a)
-            item.text:SetShadowOffset(1.1, -1.1)
-            item.text:SetShadowColor(0, 0, 0, 0.92)
+            item.text:SetShadowOffset(1.2, -1.2)
+            item.text:SetShadowColor(0.02, 0.02, 0.04, 0.95)
         end
 
         local w = item.text:GetStringWidth()
-        item.textWidthBase = (w and w > 0) and w or (item.baseFontSize * 2.0)
+        local ratio = renderSz / math.max(1, item.baseFontSize)
+        item.textWidthBase = (w and w > 0) and (w / ratio) or (item.baseFontSize * 2.0)
 
         item.hasIcon = (ns.db.showIcons and s.icon ~= nil)
         if item.hasIcon then
             item.icon:SetTexture(s.icon)
             item.icon:Show()
             if item.isCrit then
-                item.iconBorder:SetColorTexture(r, g, b, 1.00)
+                item.iconBorder:SetColorTexture(1.0, 0.96, 0.86, 1.00)
             else
-                item.iconBorder:SetColorTexture(0.05, 0.05, 0.08, 0.92)
+                item.iconBorder:SetColorTexture(0.06 + r * 0.26, 0.06 + g * 0.26, 0.09 + b * 0.26, 0.94)
             end
             item.iconBorder:Show()
         else
@@ -1412,7 +1447,7 @@ function ns:AttachLivePreview(stageFrame)
             item.iconBorder:Hide()
         end
 
-        LayoutItem(item, item.baseFontSize)
+        LayoutItem(item, renderSz)
         item:SetPoint("CENTER", stageFrame, "CENTER", item.xOffset, item.extraOffset)
         table.insert(previewItems, item)
     end
@@ -1450,13 +1485,17 @@ function ns:AttachLivePreview(stageFrame)
                         local ratio = targetBase / math.max(1, it.baseFontSize)
                         it.baseFontSize = targetBase
                         it.textWidthBase = (it.textWidthBase or 24) * ratio
-                        it.lastFontSize = nil
+                        local rSz = it.isCrit and (targetBase * it.critScale) or targetBase
+                        it.lastFontSize = rSz
+                        it.text:SetFont(ns.db.fontFace or STANDARD_TEXT_FONT, rSz, ns:GetFontFlags())
+                        LayoutItem(it, rSz)
                     end
                 end
                 local cx, cy = EvalTrajectory(it, p)
                 StepItemVisuals(it, p, 1.0)
+                local invS = 1.0 / math.max(0.25, it.animScale or 1.0)
                 it:ClearAllPoints()
-                it:SetPoint("CENTER", self, "CENTER", cx, cy)
+                it:SetPoint("CENTER", self, "CENTER", cx * invS, cy * invS)
                 i = i + 1
             end
         end
