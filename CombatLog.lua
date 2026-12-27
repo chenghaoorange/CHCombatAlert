@@ -60,8 +60,13 @@ local lastOutgoingEmit = 0      -- 仅用于未开启过滤时的兜底节流
 local AOE_BURST_WINDOW = 0.50   -- 同一波 AoE 伤害在 0.50s 内到达时，每只怪各复用 1 次该技能图标
 local SPELL_MATCH_WINDOW = 2.00 -- 瞬发/有前摇/远程飞行弹道技能匹配窗口（秒，兼容 36 码暗影箭/火球/灵魂之火）
 local SWING_MATCH_WINDOW = 1.40 -- 玩家平砍匹配窗口（秒，兼容熊形态等事件延迟）
-local NEXT_MELEE_WINDOW  = 3.20 -- 下一次近战替换技能（槌击/英勇打击/顺劈斩）等待平砍挥出窗口（秒）
+local NEXT_MELEE_POST_WINDOW = 0.45 -- On-Next-Swing 技能挥出触发 SUCCEEDED 后的紧凑同帧结算窗（绝不挂留 3 秒误吸后续 0 伤害！）
 local DOT_ACTIVE_WINDOW  = 34.0 -- 活跃 DoT 槽位跟踪有效期（秒，完整覆盖痛苦灾祸/生命虹吸/腐蚀术等 24-30s 持续时间）
+local queuedNextMeleeId          = nil -- 通过 CURRENT_SPELL_CAST_CHANGED + IsCurrentSpell 实时锁定的排队中“下一次近战技能”（槌击/英勇打击/顺劈斩/猛禽一击）
+local queuedNextMeleeGraceUntil  = 0   -- 排队技能挥出瞬间的结算宽限截止时刻
+local lastConsumedNextMeleeAt    = 0   -- 最近一次通过物理伤害消费掉排队槌击/英勇打击的时刻（拦截同帧后到的 SUCCEEDED 再次入队制造幽灵 0！）
+local lastEmittedSwingItem       = nil -- 最近一次主目标普通平砍漂浮条目（供同帧后到的槌击 SUCCEEDED 瞬间热升级图标！）
+local lastEmittedSwingAt         = 0
 local isChannelingDmg    = false -- 是否正在引导伤害技能（服务器 CHANNEL_START 确认，STOP 立即清零）
 local channelSpellId     = nil
 local lastSelfLeechHealTime = 0  -- 最近一次收到自身吸血回血（HEAL）的时间戳，用于精准锁定生命虹吸/吸取生命那一跳！
@@ -1073,15 +1078,73 @@ local function IsTravelSpell(spellId)
     return MatchKeywords(ns:GetSpellName(spellId), TRAVEL_SPELL_KEYWORDS)
 end
 
--- 下一次近战替换型技能（槌击 / 英勇打击 / 顺劈斩）：按键先排队，需等待下一次平砍挥出才真正结算伤害！
+-- 下一次近战替换型技能（槌击 / 英勇打击 / 顺劈斩 / 猛禽一击）：
+-- 核心机制：按键排队时点亮 IsCurrentSpell 并触发 CURRENT_SPELL_CAST_CHANGED，真正挥刀命中那一帧才触发 UNIT_COMBAT 与 UNIT_SPELLCAST_SUCCEEDED！
 local NEXT_MELEE_KEYWORDS = {
-    "槌击", "锤击", "英勇打击", "顺劈斩",
-    "Maul", "Heroic Strike", "Cleave",
+    "槌击", "锤击", "英勇打击", "顺劈斩", "猛禽一击",
+    "Maul", "Heroic Strike", "Cleave", "Raptor Strike",
 }
+
+local NEXT_MELEE_SPELL_IDS = {
+    -- 熊德：槌击 (Maul Rank 1~7)
+    6807, 6808, 6809, 8972, 9745, 9880, 9881,
+    -- 战士：英勇打击 (Heroic Strike Rank 1~9) & 顺劈斩 (Cleave Rank 1~5)
+    78, 284, 285, 1608, 11564, 11565, 11566, 11567, 25286,
+    845, 7369, 11608, 11609, 20569,
+    -- 猎人：猛禽一击 (Raptor Strike Rank 1~8)
+    2973, 14260, 14261, 14262, 14263, 14264, 14265, 14266,
+}
+local knownNextMeleeSet = {}
+for _, sid in ipairs(NEXT_MELEE_SPELL_IDS) do
+    knownNextMeleeSet[sid] = true
+end
+
+local function RegisterKnownNextMeleeId(spellId)
+    if spellId and not ns:IsSecret(spellId) and type(spellId) == "number" and not knownNextMeleeSet[spellId] then
+        knownNextMeleeSet[spellId] = true
+        table.insert(NEXT_MELEE_SPELL_IDS, spellId)
+    end
+end
 
 local function IsNextMeleeSpell(spellId)
     if not spellId or ns:IsSecret(spellId) then return false end
+    if knownNextMeleeSet[spellId] then return true end
     return MatchKeywords(ns:GetSpellName(spellId), NEXT_MELEE_KEYWORDS)
+end
+
+-- 实时扫描当前是否有正在排队点亮的 On-Next-Swing 技能（槌击/英勇打击/顺劈斩/猛禽一击）
+local function PollQueuedNextMeleeSpell(now)
+    if not IsCurrentSpell then return end
+    for i = 1, #NEXT_MELEE_SPELL_IDS do
+        local sid = NEXT_MELEE_SPELL_IDS[i]
+        local ok, cur = pcall(IsCurrentSpell, sid)
+        if ok and (not ns:IsSecret(cur)) and cur == true then
+            queuedNextMeleeId = sid
+            queuedNextMeleeGraceUntil = now + 3.60
+            return
+        end
+    end
+    -- 若刚才排队的技能突然不再点亮（挥刀结算瞬间或手动取消），仅保留 0.14s 接住同帧物理伤害，绝不长期残留！
+    if queuedNextMeleeId and queuedNextMeleeGraceUntil > (now + 0.14) then
+        queuedNextMeleeGraceUntil = now + 0.14
+    end
+end
+
+local function TryConsumeQueuedNextMelee(isSameTarget, isPhysicalDmg, now)
+    PollQueuedNextMeleeSpell(now)
+    if not (isSameTarget and isPhysicalDmg and queuedNextMeleeId) then
+        return nil
+    end
+    if now <= queuedNextMeleeGraceUntil then
+        local sid = queuedNextMeleeId
+        queuedNextMeleeId = nil
+        queuedNextMeleeGraceUntil = 0
+        lastConsumedNextMeleeAt = now
+        return sid
+    end
+    queuedNextMeleeId = nil
+    queuedNextMeleeGraceUntil = 0
+    return nil
 end
 
 -- 单次按键会同时触发主副手或双段结算的直伤技能（赋予 2 次快速命中配额，防止副手第 2 段伤害被吞掉！）
@@ -1192,7 +1255,7 @@ local function PushDirectSpell(spellId)
     table.insert(pendingDirectSpells, {
         spellId     = spellId,
         castAt      = now,
-        expiresAt   = now + (isNextMelee and NEXT_MELEE_WINDOW or SPELL_MATCH_WINDOW),
+        expiresAt   = now + (isNextMelee and NEXT_MELEE_POST_WINDOW or SPELL_MATCH_WINDOW),
         minTravel   = IsTravelSpell(spellId) and 0.25 or 0.0,
         school      = GuessSpellSchool(spellId),
         isAoE       = IsAoESpell(spellId),
@@ -1799,7 +1862,9 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local isPhysicalDmg  = isDmgTypeKnown and (damageType == 1)
                 local isSpellDmg     = isDmgTypeKnown and (damageType > 1)
 
-                local hasPendingDirect = HasAnyPendingDirectSpell(now)
+                PollQueuedNextMeleeSpell(now)
+                local hasQueuedNextMelee = (isSameTarget and isPhysicalDmg and queuedNextMeleeId ~= nil and now <= queuedNextMeleeGraceUntil)
+                local hasPendingDirect = HasAnyPendingDirectSpell(now) or hasQueuedNextMelee
                 local hasOwnBurst      = (lastSpellBurstId and (now - lastSpellBurstTime) <= AOE_BURST_WINDOW)
                 local hasAoEPass       = (now - lastAoEPassTime) <= 0.20
                 -- 物理平砍：基于真实 PLAYER_ENTER_COMBAT + 主副手攻速配额器（仅能匹配当前目标物理伤害，且引导法术期间不触发）
@@ -1833,13 +1898,26 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
 
                 local icon, isPet, fontScale, iconScale, isDotTick, isStream, alphaMult = ns:GetAutoAttackIcon(), false, 1.0, 1.0, false, false, 1.0
                 local matchTag = "FALLBACK"
+                local isPlainSwingEmit = false
 
-                -- 1. 优先尝试匹配直伤技能队列（含弹道最小飞行延迟保护 + 法术系别校验，绝不让刚跳的 DoT 抢走飞行中的暗影箭！）
-                local directEntry = hasPendingDirect and TryConsumeDirectSpell(damageType, isDmgTypeKnown, hasReadyDotSlot, now) or nil
-                if directEntry then
+                -- 0. 优先匹配实时排队点亮的 On-Next-Swing 技能（槌击/英勇打击/顺劈斩/猛禽一击，解决 UNIT_COMBAT 早于 SUCCEEDED 导致真槌击变成平砍剑、事后弹出 0 的问题！）
+                local queuedMeleeSid = TryConsumeQueuedNextMelee(isSameTarget, isPhysicalDmg, now)
+                local directEntry = (not queuedMeleeSid and hasPendingDirect) and TryConsumeDirectSpell(damageType, isDmgTypeKnown, hasReadyDotSlot, now) or nil
+                if queuedMeleeSid then
+                    icon = ns:GetSpellIcon(queuedMeleeSid) or icon
+                    ConsumePlayerAutoSwing(now)
+                    if IsAoESpell(queuedMeleeSid) then
+                        lastSpellBurstId = queuedMeleeSid
+                        lastSpellBurstTime = now
+                        lastAoEPassTime = now
+                        burstHitUnits = { [unitKey] = true }
+                    end
+                    matchTag = "QUEUED_MELEE:" .. tostring(queuedMeleeSid)
+                elseif directEntry then
+                    -- 1. 匹配直伤技能队列（含弹道最小飞行延迟保护 + 法术系别校验，绝不让刚跳的 DoT 抢走飞行中的暗影箭！）
                     icon = ns:GetSpellIcon(directEntry.spellId) or icon
                     if directEntry.isNextMelee then
-                        -- 槌击/英勇打击/顺劈斩替换了本次主手平砍，同步消费平砍冷却并开启圣印/武器附伤伴生窗！
+                        lastConsumedNextMeleeAt = now
                         ConsumePlayerAutoSwing(now)
                     elseif isPhysicalDmg then
                         lastConfirmedMeleeAt = now
@@ -1895,6 +1973,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         icon = ns:GetAutoAttackIcon()
                         ConsumePlayerAutoSwing(now)
                         isStream = true
+                        isPlainSwingEmit = isSameTarget
                         fontScale = 0.80
                         iconScale = 0.84
                         alphaMult = isCrit and 1.00 or 0.92
@@ -1919,6 +1998,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         icon = ns:GetAutoAttackIcon()
                         ConsumePlayerAutoSwing(now)
                         isStream = true
+                        isPlainSwingEmit = isSameTarget
                         fontScale = 0.80
                         iconScale = 0.84
                         alphaMult = isCrit and 1.00 or 0.92
@@ -1969,7 +2049,7 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     outSuffix = GetCombatMitigationSuffix(flag, false)
                 end
 
-                ns:AddMessage({
+                local emittedItem = ns:AddMessage({
                     track        = "outgoing",
                     text         = ns:FormatNumber(amount),
                     rawAmount    = amount,
@@ -1986,6 +2066,10 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     plateUnit    = (isPlate and unitTarget) or (isTargetUnit and "target") or nil,
                     isMainTarget = isSameTarget and true or false,
                 })
+                if isPlainSwingEmit and emittedItem then
+                    lastEmittedSwingItem = emittedItem
+                    lastEmittedSwingAt = now
+                end
                 Dbg(string.format("EMIT[%s] unit=%s dt=%s icon=%s crit=%s slots=%d",
                     matchTag,
                     tostring(unitTarget),
@@ -2143,6 +2227,7 @@ SafeRegisterEvent(eventFrame, "PLAYER_LEAVE_COMBAT")
 SafeRegisterEvent(eventFrame, "PLAYER_TARGET_CHANGED")
 SafeRegisterEvent(eventFrame, "UNIT_COMBAT")
 SafeRegisterEvent(eventFrame, "UNIT_AURA")
+SafeRegisterEvent(eventFrame, "CURRENT_SPELL_CAST_CHANGED")
 SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_SENT")
 SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_SUCCEEDED")
 SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_FAILED")
@@ -2189,6 +2274,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
     elseif event == "PLAYER_REGEN_ENABLED" then
         isAutoAttacking = false
         meleeProcQuotaLeft = 0
+        queuedNextMeleeId = nil
+        queuedNextMeleeGraceUntil = 0
+    elseif event == "CURRENT_SPELL_CAST_CHANGED" then
+        PollQueuedNextMeleeSpell(GetTime())
     elseif event == "PLAYER_ENTER_COMBAT" then
         -- 魔兽原生近战自动攻击开启事件（解决此前误监听不存在的 PLAYER_SWING 导致非抗怪近战职业平砍与躲闪/招架漏显的问题！）
         isAutoAttacking = true
@@ -2301,6 +2390,32 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                         elseif isPure then
                             -- 纯 DoT（腐蚀术/痛苦灾祸/生命虹吸/痛等）：释放瞬间无直伤，只建独立 DoT 槽位！
                             RegisterDotOrChannelSlot(spellId, false, explicitGuid)
+                        elseif IsNextMeleeSpell(spellId) then
+                            -- On-Next-Swing 技能（槌击/英勇打击/顺劈斩/猛禽一击）挥刀结算时刻触发 SUCCEEDED：
+                            -- 1. 若同帧早几毫秒的 UNIT_COMBAT 已通过排队检测消费过，直接跳过，绝不二次塞入队列变成幽灵 [槌击] 0！
+                            -- 2. 若同帧早几毫秒的 UNIT_COMBAT 刚当成普通平砍发出，瞬间将其图标与字号热升级为槌击！
+                            -- 3. 若 SUCCEEDED 早于 UNIT_COMBAT 到达，仅开启 0.45s 紧凑同帧窗接住紧随其后的那一刀！
+                            RegisterKnownNextMeleeId(spellId)
+                            queuedNextMeleeId = nil
+                            queuedNextMeleeGraceUntil = 0
+                            if (now - lastConsumedNextMeleeAt) <= 0.25 then
+                                Dbg("NEXT_MELEE_ALREADY_CONSUMED id=" .. tostring(spellId))
+                            elseif lastEmittedSwingItem and (now - lastEmittedSwingAt) <= 0.14
+                                and ns.UpgradeItemToDirectSkill
+                                and ns:UpgradeItemToDirectSkill(lastEmittedSwingItem, ns:GetSpellIcon(spellId))
+                            then
+                                lastEmittedSwingItem = nil
+                                lastConsumedNextMeleeAt = now
+                                if IsAoESpell(spellId) then
+                                    lastSpellBurstId = spellId
+                                    lastSpellBurstTime = now
+                                    lastAoEPassTime = now
+                                    burstHitUnits = { TARGET = true }
+                                end
+                                Dbg("NEXT_MELEE_RETRO_UPGRADED id=" .. tostring(spellId))
+                            else
+                                PushDirectSpell(spellId)
+                            end
                         else
                             -- 直伤技能（暗影箭/烧尽等）或混合型 DoT（献祭/月火等：1 次直伤 + 后续独立 DoT 槽位）
                             PushDirectSpell(spellId)

@@ -1,4 +1,4 @@
--- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.0)
+-- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.1)
 -- 特性：
 -- 1. SetFormattedText 单 FontString 原生渲染 Secret Value 前缀/后缀，严丝合缝零错位
 -- 2. 4 种轨迹风格（喷泉弧线 / 左右分流 / 烟花散射 / 经典直上）+ 数学一致的 2D 防碰撞推开
@@ -28,45 +28,38 @@ local ceilingHolder   = nil -- 最高弹出位置全局基准锚点（血条高�
 local ceilingGuide    = nil -- 解锁轨道时显示的可拖动“最高弹出位置上限”标尺线
 local ceilingDragging = false
 local lastCeilingY    = nil
-local zeroHideCurve   = nil -- WoW 12.x / Forever 原生 Step 透明度曲线（在 C++ 渲染层自动隐藏 Secret Value 0 伤害）
-local zeroCurveChecked = false
 
--- 延迟探测并构建 0 伤害原生隐藏曲线（完全遵守 Secret Value 沙箱规则，绝不在 Lua 中比较秘密值！）
-local function GetZeroHideCurve()
-    if zeroCurveChecked then return zeroHideCurve end
-    zeroCurveChecked = true
-    if C_CurveUtil and C_CurveUtil.CreateCurve and Enum and Enum.LuaCurveType and Enum.LuaCurveType.Step then
-        local ok, curve = pcall(function()
-            local c = C_CurveUtil.CreateCurve()
-            c:SetType(Enum.LuaCurveType.Step)
-            c:AddPoint(0, 0)
-            c:AddPoint(0.5, 1)
-            return c
-        end)
-        if ok and curve then
-            zeroHideCurve = curve
+-- C++ 硬件级 StatusBar + SetClipsChildren 零伤害裁剪门（真机兼容 WoW Forever 16001 Secret Value！）
+-- 原理：LuaCurveObject:Evaluate 在受限沙箱中不接受 Secret Number，而 StatusBar:SetValue 是原生 C++ Secret Sink：
+-- 设置 MinMaxValues(0, 1) 并锚定 SetClipsChildren(true) 容器右边缘至 StatusBarTexture：
+-- 当 rawAmount == 0（Secret 0）时填充宽度为 0px，图标与 "0" 被硬件 100% 裁空隐形；
+-- 当 rawAmount >= 1 时填充率 100%，完整无损显示全部文字、阴影与技能图标！（保留带减免后缀的 "0 (吸收)"）
+local function ApplyZeroHideClip(item, rawAmount, hasMitigationSuffix)
+    local bar = item.zeroBar
+    local clip = item.clipFrame
+    if not clip then return end
+
+    if (not hasMitigationSuffix) and (not item.isWord) and rawAmount ~= nil and ns:IsSecret(rawAmount) and bar then
+        bar:ClearAllPoints()
+        bar:SetPoint("TOPLEFT", item, "TOPLEFT", -48, 36)
+        bar:SetPoint("BOTTOMRIGHT", item, "BOTTOMRIGHT", 48, -36)
+        bar:SetMinMaxValues(0, 1)
+        bar:Show()
+        local barTex = bar.GetStatusBarTexture and bar:GetStatusBarTexture() or nil
+        local okVal = barTex and pcall(bar.SetValue, bar, rawAmount)
+        if okVal then
+            pcall(clip.SetClipsChildren, clip, true)
+            clip:ClearAllPoints()
+            clip:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, 0)
+            clip:SetPoint("BOTTOMRIGHT", barTex, "BOTTOMRIGHT", 0, 0)
+            return
         end
     end
-    return zeroHideCurve
-end
 
--- 将 0 值原生透明度应用到子控件（仅针对无减免后缀的纯空 0 事件，保留 "0 (吸收)" 等有效护盾反馈！）
-local function ApplyZeroHideAlpha(item, rawAmount, hasMitigationSuffix)
-    local alphaVal = 1
-    if (not hasMitigationSuffix) and rawAmount ~= nil and ns:IsSecret(rawAmount) then
-        local curve = GetZeroHideCurve()
-        if curve and curve.Evaluate then
-            local ok, res = pcall(curve.Evaluate, curve, rawAmount)
-            if ok and res ~= nil then
-                alphaVal = res
-            end
-        end
-    end
-    pcall(function()
-        item.text:SetAlpha(alphaVal)
-        item.icon:SetAlpha(alphaVal)
-        item.iconBorder:SetAlpha(alphaVal)
-    end)
+    if bar then bar:Hide() end
+    pcall(clip.SetClipsChildren, clip, false)
+    clip:ClearAllPoints()
+    clip:SetAllPoints(item)
 end
 
 local animFrame = CreateFrame("Frame", "CHCombatAlert_AnimFrame", UIParent)
@@ -382,15 +375,31 @@ local function AcquireItem(parentFrame)
     spawnBase:Hide()
     item.spawnBase = spawnBase
 
-    local iconBorder = item:CreateTexture(nil, "BORDER")
+    -- 隐形 Secret 0 硬件裁剪进度条与裁剪承载层（C++ StatusBar 驱动 SetClipsChildren）
+    local zeroBar = CreateFrame("StatusBar", nil, item)
+    zeroBar:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
+    zeroBar:SetStatusBarColor(0, 0, 0, 0)
+    zeroBar:SetAlpha(0)
+    zeroBar:SetMinMaxValues(0, 1)
+    zeroBar:Hide()
+    item.zeroBar = zeroBar
+
+    local clipFrame = CreateFrame("Frame", nil, item)
+    clipFrame:SetAllPoints(item)
+    if clipFrame.SetRoundLayoutToNearestPixel then
+        pcall(clipFrame.SetRoundLayoutToNearestPixel, clipFrame, true)
+    end
+    item.clipFrame = clipFrame
+
+    local iconBorder = clipFrame:CreateTexture(nil, "BORDER")
     iconBorder:SetColorTexture(0.05, 0.05, 0.08, 0.92)
     item.iconBorder = iconBorder
 
-    local icon = item:CreateTexture(nil, "ARTWORK")
+    local icon = clipFrame:CreateTexture(nil, "ARTWORK")
     icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     item.icon = icon
 
-    local text = item:CreateFontString(nil, "OVERLAY")
+    local text = clipFrame:CreateFontString(nil, "OVERLAY")
     text:SetFont(STANDARD_TEXT_FONT, 24, "")
     text:SetJustifyH("CENTER")
     text:SetJustifyV("MIDDLE")
@@ -407,6 +416,15 @@ local function ReleaseItem(item)
     if item.spawnBase then
         item.spawnBase:Hide()
         item.spawnBase:ClearAllPoints()
+    end
+    if item.zeroBar then
+        item.zeroBar:Hide()
+        item.zeroBar:ClearAllPoints()
+    end
+    if item.clipFrame then
+        pcall(item.clipFrame.SetClipsChildren, item.clipFrame, false)
+        item.clipFrame:ClearAllPoints()
+        item.clipFrame:SetAllPoints(item)
     end
     item.icon:SetTexture(nil)
     item.text:SetText("")
@@ -1224,7 +1242,7 @@ function ns:AddMessage(opts)
     item.text:SetFont(face, renderFontSize, flags)
     local estUnits = ApplyItemText(item.text, opts, item.isSecret)
     local hasMitigationSuffix = (type(opts.suffix) == "string" and opts.suffix ~= "")
-    ApplyZeroHideAlpha(item, opts.rawAmount, hasMitigationSuffix)
+    ApplyZeroHideClip(item, opts.rawAmount, hasMitigationSuffix)
 
     if trackKey == "incoming" then
         item.text:SetTextColor(r, g, b, a)
@@ -1317,6 +1335,36 @@ function ns:AddMessage(opts)
     if not animFrame:IsShown() then
         animFrame:Show()
     end
+    return item
+end
+
+-- 同帧技能图标热回填：当 On-Next-Swing 技能（如槌击/英勇打击）的 UNIT_COMBAT 早于 UNIT_SPELLCAST_SUCCEEDED 几毫秒到达时，
+-- 将刚刚以普通平砍发出的伤害条目无感升级为真实技能图标与直伤字号！
+function ns:UpgradeItemToDirectSkill(item, newIcon)
+    if not item or not item:IsShown() or not newIcon then return false end
+    local effFontSize = (ns.GetEffectiveFontSize and ns:GetEffectiveFontSize()) or ((ns.db and ns.db.fontSize) or 36)
+    local def = trackDefMap[item.trackKey or "outgoing"]
+    local oldBase = item.baseFontSize or effFontSize
+    local newBase = effFontSize * ((def and def.scale) or 1.0)
+    if oldBase > 0 and math.abs(newBase - oldBase) > 0.5 then
+        local ratio = newBase / oldBase
+        item.baseFontSize = newBase
+        item.textWidthBase = (item.textWidthBase or (oldBase * 2.0)) * ratio
+    end
+    item.isStream = false
+    item.iconBoost = 1.00
+    item.alphaMult = 1.00
+    local renderFontSize = item.isCrit and math.max(12, item.baseFontSize * (item.critScale or 1.50)) or math.max(11, item.baseFontSize)
+    item.lastFontSize = renderFontSize
+    item.text:SetFont(ns.db.fontFace or STANDARD_TEXT_FONT, renderFontSize, item.fontFlags or ns:GetFontFlags())
+    if ns.db and ns.db.showIcons then
+        item.hasIcon = true
+        item.icon:SetTexture(newIcon)
+        item.icon:Show()
+        item.iconBorder:Show()
+    end
+    LayoutItem(item, renderFontSize)
+    return true
 end
 
 function ns:ClearAllMessages()

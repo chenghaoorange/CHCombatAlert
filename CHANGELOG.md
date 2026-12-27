@@ -1,5 +1,15 @@
 # 更新日志 (Changelog)
 
+## v2.9.1 (2026-12-27)
+
+### 彻底根治熊T `[槌击] 0` 幽灵伤害与真槌击误贴平砍图标 Bug
+- **根因定位**：
+  1. **On-Next-Swing 技能同帧时序倒置**：`槌击 / 英勇打击 / 顺劈斩 / 猛禽一击` 在按键排队时触发的是 `CURRENT_SPELL_CAST_CHANGED`（点亮 `IsCurrentSpell`），而 `UNIT_SPELLCAST_SUCCEEDED` 直到**挥刀命中的那一帧**才触发，且在网络包中经常**晚于同帧的 `UNIT_COMBAT`（如 `399`）到达**。导致真槌击 `399` 先被当成普通平砍贴上了剑图标，而同帧后到的 `SUCCEEDED` 却把已挥完的“幽灵槌击”塞入队列挂留 3.2 秒，随后吸走了场上的 `0` 伤害空事件弹出 `[槌击] 0`。
+  2. **`LuaCurveObject:Evaluate` 沙箱限制**：在 WoW Forever (`16001`) 战斗受限环境中，`curve:Evaluate(secretAmount)` 不接受 Secret Number 输入（`pcall` 失败回退为 `alpha = 1`），导致此前的 0 值曲线未能隐藏 Secret `0`。
+- **双重根治方案**：
+  - **实时排队锁定 + 同帧热回填升级（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）**：新增监听 `CURRENT_SPELL_CAST_CHANGED` 与 `IsCurrentSpell` 实时锁定排队中的 `槌击 / 英勇打击 / 顺劈斩 / 猛禽一击`；即使 `UNIT_COMBAT` 早于 `SUCCEEDED` 到达也能直接贴上 `[槌击]` 图标（或通过 `UpgradeItemToDirectSkill` 将数毫秒前刚发出的平砍瞬间热升级为 `[槌击]`），并彻底拦截事后幽灵入队。
+  - **C++ 硬件级 `StatusBar + SetClipsChildren` 零值裁剪门（[Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）**：采用经 `16001` 真机验证的原生 `StatusBar(0..1):SetValue(secretAmount)` + `SetClipsChildren(true)` 硬件裁剪容器，当 Secret Value 底层为 `0`（且无吸收/格挡后缀）时裁剪宽度为 `0px`，在 GPU 层 100% 物理裁空隐藏任何 `0` 伤害与图标；`>= 1` 的伤害 100% 满宽无损显示。
+
 ## v2.9.0 (2026-12-27)
 
 ### 深度防漏显/错显重构 & GPU 丝滑缩放视觉引擎 3.0
