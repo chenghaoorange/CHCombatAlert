@@ -36,6 +36,8 @@ local ST = {
     queuedNextMeleeLit        = false,
     lastWordSpellId           = nil,
     lastWordSpellAt           = 0,
+    lastDirectHitSpellId      = nil,
+    lastDirectHitSpellAt      = 0,
 }
 
 local eventFrame = CreateFrame("Frame", "CHCombatAlert_CombatLogFrame")
@@ -523,7 +525,7 @@ local function EmitCombatWord(track, code, xOffset, fontScale, icon, extraOpts)
     if not label then return end
     local now = GetTime()
     local key = (track or "alerts") .. ":" .. label
-    local dedupWin = (track == "outgoing" and code == "IMMUNE") and 1.15 or 0.60
+    local dedupWin = (track == "outgoing" and code == "IMMUNE") and 2.00 or 0.60
     if key == lastAlertKey and (now - lastAlertTime) < dedupWin then
         return
     end
@@ -2146,6 +2148,8 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local directEntry = (not queuedMeleeSid and hasPendingDirect) and TryConsumeDirectSpell(damageType, isDmgTypeKnown, hasReadyDotSlot, now) or nil
                 if queuedMeleeSid then
                     icon = ns:GetSpellIcon(queuedMeleeSid) or icon
+                    ST.lastDirectHitSpellId = queuedMeleeSid
+                    ST.lastDirectHitSpellAt = now
                     ConsumePlayerAutoSwing(now)
                     if IsAoESpell(queuedMeleeSid) then
                         ST.lastSpellBurstId = queuedMeleeSid
@@ -2157,6 +2161,10 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 elseif directEntry then
                     -- 1. 匹配直伤技能队列（含弹道最小飞行延迟保护 + 法术系别校验，绝不让刚跳的 DoT 抢走飞行中的暗影箭！）
                     icon = ns:GetSpellIcon(directEntry.spellId) or icon
+                    if not IsDoTOrChannelSpell(directEntry.spellId) then
+                        ST.lastDirectHitSpellId = directEntry.spellId
+                        ST.lastDirectHitSpellAt = now
+                    end
                     if directEntry.isNextMelee then
                         ST.lastConsumedNextMeleeAt = now
                         ConsumePlayerAutoSwing(now)
@@ -2485,12 +2493,25 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     if matchedSpellId then
                         if matchedSpellId == ST.lastAnySpellCastId then ST.lastAnySpellCastId = nil end
                         CancelPendingDirectSpell(matchedSpellId)
-                        -- 同一非 DoT 控制技能（如【重击 Bash】）1.25s 内只允许触发 1 次 IMMUNE/RESIST/MISS，
-                        -- 彻底杜绝子效果双发或客户端镜像导致的两个一模一样的“[重击] 免疫！”刷屏！
+                        -- 同一非 DoT 控制技能（如【重击 Bash】）1.25s 内（IMMUNE 为 2.00s）只允许触发 1 次提示；
+                        -- 若该技能 1.50s 内刚刚已经实际打出了伤害（如槌击打出 96），绝不允许再被后续不明 IMMUNE 借用图标！
+                        -- 组队且伤害系别为 Secret 未知时，也不将不明来源的 IMMUNE 强行贴上物理主直伤技能图标（杜绝把队友免疫误贴到槌击上）。
                         if (action == "IMMUNE" or action == "RESIST" or action == "MISS") and (not IsDoTOrChannelSpell(matchedSpellId)) then
-                            if ST.lastWordSpellId == matchedSpellId and (now - ST.lastWordSpellAt) < 1.25 then
+                            local wordDedupWin = (action == "IMMUNE") and 2.00 or 1.25
+                            if ST.lastWordSpellId == matchedSpellId and (now - ST.lastWordSpellAt) < wordDedupWin then
                                 Dbg("DEDUP_WORD_SPELL spellId=" .. tostring(matchedSpellId))
                                 return
+                            end
+                            if action == "IMMUNE" and ST.lastDirectHitSpellId == matchedSpellId and (now - ST.lastDirectHitSpellAt) < 1.50 then
+                                Dbg("SUPPRESS_IMMUNE_AFTER_HIT spellId=" .. tostring(matchedSpellId))
+                                return
+                            end
+                            if action == "IMMUNE" and (not isDmgTypeKnown) and GuessSpellSchool(matchedSpellId) == 1 then
+                                local inGroup = (IsInGroup and SafeUnitCheck(IsInGroup) == true) or (IsInRaid and SafeUnitCheck(IsInRaid) == true)
+                                if inGroup then
+                                    Dbg("SUPPRESS_GROUP_SECRET_PHYSICAL_IMMUNE spellId=" .. tostring(matchedSpellId))
+                                    return
+                                end
                             end
                             if UnitHasAppliedSpellDebuff(unitTarget, isSameTarget, matchedSpellId) then
                                 Dbg("SUPPRESS_SUBEFFECT_" .. tostring(action) .. " spellId=" .. tostring(matchedSpellId))
@@ -2591,6 +2612,8 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         ST.meleeProcQuotaLeft = 0
         ST.queuedNextMeleeId = nil
         ST.queuedNextMeleeGraceUntil = 0
+        ST.lastDirectHitSpellId = nil
+        ST.lastDirectHitSpellAt = 0
         ST.burstHitUnits = {}
         -- 脱战自动清理已过期的怪物 DoT 追踪表与施法目标缓存，避免长时间副本/刷怪内存累积与全表遍历开销
         for guid, entry in pairs(knownDotTargets) do
