@@ -1,4 +1,4 @@
--- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.16)
+-- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.17)
 -- 特性：
 -- 1. SetFormattedText 单 FontString 原生渲染 Secret Value 前缀/后缀，严丝合缝零错位
 -- 2. 4 种轨迹风格（喷泉弧线 / 左右分流 / 烟花散射 / 经典直上）+ 数学一致的 2D 防碰撞推开
@@ -13,12 +13,13 @@ local Engine = {}
 ns.Engine = Engine
 
 local ICON_GAP = 5
--- 整体伤害通道微向右平衡（避免左侧图标占位导致视觉整体偏左），紧贴怪物血条正上方黄金中心区
-local OUTGOING_LANES = { 10, -24, 46, -58, 84 }
-local CRIT_LANES     = { 10, -24, 44 }
-local STREAM_LANES   = { -48, -6, 36, 78 }
+-- 严格左右对称的五通道分布（配合左右交替起始槽位，彻底解决伤害总是挤在左边的问题！）
+local OUTGOING_LANES = { 0, 56, -56, 108, -108 }
+local CRIT_LANES     = { 0, 56, -56 }
+local STREAM_LANES   = { -52, 52, -96, 96 }
 local streamSeedIdx  = 0
 local splitSideToggle = 1
+local fountainSideToggle = 1
 
 local tracks = {}
 local trackDefMap = {}
@@ -846,7 +847,7 @@ local function ApplyItemText(fontString, opts, isSecret)
         else
             fontString:SetText(opts.text)
         end
-        return EstimateVisualUnits(prefix) + EstimateVisualUnits(rawSuffix) + 4.5
+        return EstimateVisualUnits(prefix) + EstimateVisualUnits(rawSuffix) + 2.8
     else
         local full = prefix .. tostring(opts.text) .. displaySuffix
         fontString:SetText(full)
@@ -934,16 +935,17 @@ local function ComputeInitialTrajectory(trackKey, opts, motionMode, activeList, 
             arcDir = (startX < 0) and -1 or 1
             arcAmp = math.random(1, 4)
         else
-            -- fountain 默认紧凑五通道智能分流：
-            -- 暴击与直伤紧贴血条正上方 C 位 (0, ±36)；DoT/引导/平砍分流至四翼 (-66, -24, +24, +66) 并配轻盈微弧，既不重叠又绝不飘远！
+            -- fountain 默认严格左右对称平均分流：
+            -- 暴击与直伤围绕正上方 C 位对称分布 (0, +56, -56)；DoT/引导/平砍严格左右交替飞向两翼 (-52 / +52 / -96 / +96)！
             local pool
             local preferCenter = false
             if opts.isCrit then
                 pool = CRIT_LANES
                 preferCenter = true
             elseif opts.isStream then
-                pool = STREAM_LANES
-                preferCenter = false
+                fountainSideToggle = -fountainSideToggle
+                pool = (fountainSideToggle > 0) and { 52, 96, -52, -96 } or { -52, -96, 52, 96 }
+                preferCenter = true
             else
                 pool = OUTGOING_LANES
                 preferCenter = true
@@ -953,9 +955,9 @@ local function ComputeInitialTrajectory(trackKey, opts, motionMode, activeList, 
             startY = startY + (opts.isCrit and 6 or math.random(0, 3))
             arcDir = (baseSlotX < 0) and -1 or ((baseSlotX > 0) and 1 or 0)
             if math.abs(baseSlotX) >= 56 then
-                arcAmp = math.random(4, 8)
+                arcAmp = math.random(6, 12)
             elseif math.abs(baseSlotX) >= 20 then
-                arcAmp = math.random(2, 6)
+                arcAmp = math.random(4, 8)
             else
                 arcAmp = opts.isCrit and 0 or math.random(0, 3)
             end

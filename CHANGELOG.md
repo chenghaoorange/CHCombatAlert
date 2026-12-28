@@ -1,5 +1,11 @@
 # 更新日志 (Changelog)
 
+## v2.9.17 (2026-12-28)
+
+### 修正 Secret 伤害居中偏左并实现严格左右对称平均分布
+- **修正 Secret Value 数字宽度估算偏大导致视觉整体偏左（[Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）**：将 `ApplyItemText` 对加密伤害数字的估算宽度从 `4.5` 字符收紧为更贴合真实数字的 `2.8`，消除左侧图标被虚宽推左的视觉偏差。
+- **喷泉轨道改为严格左右对称 + 左右交替分布（[Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）**：`OUTGOING_LANES = { 0, 56, -56, 108, -108 }`、`CRIT_LANES = { 0, 56, -56 }`，持续流/平砍（`isStream`）引入 `fountainSideToggle` 严格左右交替弹出，告别伤害一直挤在怪物血条左边。
+
 ## v2.9.16 (2026-12-28)
 
 ### 彻底移除导致暴击图标及首位数字被切掉（如 `07`）的 `zeroBar/clipFrame` 裁剪层
