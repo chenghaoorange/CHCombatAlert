@@ -1,4 +1,4 @@
--- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.13)
+-- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.15)
 -- 特性：
 -- 1. SetFormattedText 单 FontString 原生渲染 Secret Value 前缀/后缀，严丝合缝零错位
 -- 2. 4 种轨迹风格（喷泉弧线 / 左右分流 / 烟花散射 / 经典直上）+ 数学一致的 2D 防碰撞推开
@@ -13,9 +13,10 @@ local Engine = {}
 ns.Engine = Engine
 
 local ICON_GAP = 5
-local OUTGOING_LANES = { 0, -42, 42, -82, 82 }
-local CRIT_LANES     = { 0, -42, 42 }
-local STREAM_LANES   = { -82, -29, 29, 82 }
+-- 整体伤害通道微向右平衡（避免左侧图标占位导致视觉整体偏左），紧贴怪物血条正上方黄金中心区
+local OUTGOING_LANES = { 10, -24, 46, -58, 84 }
+local CRIT_LANES     = { 10, -24, 44 }
+local STREAM_LANES   = { -48, -6, 36, 78 }
 local streamSeedIdx  = 0
 local splitSideToggle = 1
 
@@ -1120,6 +1121,8 @@ function ns:AddMessage(opts)
     local motionMode = (trackKey == "outgoing" and not isWord) and (ns.db.motionStyle or "fountain") or "fountain"
     local critStyle = ns.db.critStyle or "sticky"
     local dirSign = (def.dir == "DOWN") and -1 or 1
+    -- 特殊状态文字（< 躲闪 > / < 未命中 > / 免疫！/ 抵抗！等）统一居右左对齐，彻底避开左侧头像与正中技能监控区！
+    local itemAlign = (opts.alignOverride) or def.align or "CENTER"
 
     local gs = (ns.db and ns.db.globalScale) or 1.00
     local effFontSize = (ns.GetEffectiveFontSize and ns:GetEffectiveFontSize()) or ((ns.db and ns.db.fontSize) or 36)
@@ -1229,7 +1232,7 @@ function ns:AddMessage(opts)
         item.ceilingMaxRise = nil
     end
     item.dirSign = dirSign
-    item.align = def.align or "CENTER"
+    item.align = itemAlign
     item.isCrit = opts.isCrit and true or false
     item.critScale = ns.db.critScale or 1.50
     item.critStyle = critStyle

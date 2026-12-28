@@ -289,21 +289,21 @@ local function GetActionColor(code)
     return ns.Colors.miss
 end
 
--- 不同特殊效果的紧凑横向偏移（围绕血条上方伤害文字稍微错开，避免与中心数字重叠）
+-- 不同特殊效果统一放在目标血条右侧（清爽整齐不压中间伤害数字，也不再左右乱跳）
 local function GetActionOffset(code)
-    if code == "DODGE" then return -92 end    -- 躲闪：偏左
-    if code == "PARRY" then return 92 end     -- 招架：偏右
-    if code == "BLOCK" then return -84 end    -- 格挡：偏左
-    if code == "MISS"  then return 92 end     -- 未命中：偏右
-    if code == "RESIST" then return -80 end   -- 抵抗：偏左
-    if code == "ABSORB" then return 80 end    -- 吸收：偏右
-    if code == "IMMUNE" then return 88 end    -- 免疫：偏右（避免压住正中的伤害数字）
-    return 0                                  -- 闪避/打断：正上方居中
+    if code == "DODGE" then return 92 end
+    if code == "PARRY" then return 92 end
+    if code == "BLOCK" then return 92 end
+    if code == "MISS"  then return 92 end
+    if code == "RESIST" then return 92 end
+    if code == "ABSORB" then return 92 end
+    if code == "IMMUNE" then return 92 end
+    return 92
 end
 
--- 玩家自身被打击/防御特殊效果横向偏移（统一归零右对齐，由级联碰撞引擎整齐上下排布，彻底消除徽章与数字重影！）
+-- 玩家自身防御/未命中特殊文字（< 躲闪 > / < 未命中 > 等）统一放在人物右侧空白区，避开左侧头像与正中技能监控区！
 local function GetIncomingActionOffset(_)
-    return 0
+    return 410
 end
 
 -- 活跃 HoT 光环追踪表：[spellId/name] = { icon, tickInterval, lastTickAt, name }
@@ -532,28 +532,36 @@ local function EmitCombatWord(track, code, xOffset, fontScale, icon, extraOpts)
 
     local isHighAlert = (track == "outgoing" and (code == "MISS" or code == "RESIST" or code == "IMMUNE" or code == "EVADE" or code == "REFLECT"))
     local text
+    local alignOverride = nil
+    local finalXOffset = xOffset or 0
     if track == "incoming" then
-        -- 玩家自身闪避/未命中/吸收：使用清爽战术尖括弧 < 躲闪 >，无外框束缚且一眼区分于打怪数字
+        -- 玩家自身闪避/未命中/吸收：统一放在右侧左对齐，彻底避开左侧头像与中间 WA 技能监控区！
         text = "< " .. label .. " >"
+        alignOverride = "LEFT"
+        finalXOffset = 410
     else
         text = isHighAlert and (label .. "！") or label
+        -- 对敌特殊效果文字统一放在目标血条右侧左对齐，不再压住中间或偏左的伤害数字
+        alignOverride = "LEFT"
+        finalXOffset = 88
     end
     local finalScale = fontScale or (isHighAlert and 0.98 or 0.88)
 
     ns:AddMessage({
-        track        = track or "outgoing",
-        text         = text,
-        color        = GetActionColor(code),
-        icon         = icon,
-        fontScale    = finalScale,
-        fontFlags    = "OUTLINE",
-        isWord       = true,
-        isCrit       = false,
-        duration     = isHighAlert and 1.55 or nil,
-        plateUnit    = extraOpts and extraOpts.plateUnit or nil,
-        isMainTarget = (extraOpts and extraOpts.isMainTarget ~= nil) and extraOpts.isMainTarget or true,
-        xOffset      = xOffset or 0,
-        yOffset      = isHighAlert and 12 or 0,
+        track         = track or "outgoing",
+        text          = text,
+        color         = GetActionColor(code),
+        icon          = icon,
+        fontScale     = finalScale,
+        fontFlags     = "OUTLINE",
+        isWord        = true,
+        isCrit        = false,
+        duration      = isHighAlert and 1.55 or nil,
+        plateUnit     = extraOpts and extraOpts.plateUnit or nil,
+        isMainTarget  = (extraOpts and extraOpts.isMainTarget ~= nil) and extraOpts.isMainTarget or true,
+        xOffset       = finalXOffset,
+        yOffset       = isHighAlert and 12 or 0,
+        alignOverride = alignOverride,
     })
 end
 

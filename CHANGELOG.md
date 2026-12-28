@@ -1,5 +1,16 @@
 # 更新日志 (Changelog)
 
+## v2.9.15 (2026-12-28)
+
+### 视觉布局升级：伤害通道居中偏右 + 特殊效果文字统一移至右侧 + 强化暴雪原版关闭
+- **特殊效果文字统一放在右侧（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua) / [Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）**：
+  - 玩家自身特殊效果（`< 躲闪 >` / `< 未命中 >` / `< 招架 >` / `< 格挡 >` / `< 吸收 >` / `< 抵抗 >`）统一移至角色右侧空白区（左对齐），彻底不再压住左侧头像框与中间技能监控图标；
+  - 对敌特殊效果（`未命中！` / `抵抗！` / `免疫！` / `躲闪` / `招架` / `格挡`）统一放在怪物血条右侧（左对齐），不遮挡中心伤害数字。
+- **修正输出伤害整体偏左问题（[Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）**：
+  - 微调 `OUTGOING_LANES` / `CRIT_LANES` / `STREAM_LANES` 通道中心向右平衡，伤害数字均匀分布在怪物血条正上方黄金视觉中心。
+- **强化关闭暴雪原生浮动战斗文字（[Blizzard.lua](file:///E:/aiwow/CHCombatAlert/Blizzard.lua)）**：
+  - 补全 `DodgeParryMiss`、`CombatDamageAllSpells`、`Auras` 等 CVar，并在 `PLAYER_ENTERING_WORLD` 后延迟 `1.0s` 二次确认关闭，防止整合包/其他插件登录后重新打开导致无图标黄字漏出。
+
 ## v2.9.14 (2026-12-27)
 
 ### 彻底关闭暴雪漏网无图标黄字/双份治疗 & 根治 `[重击] 免疫！` 双连弹

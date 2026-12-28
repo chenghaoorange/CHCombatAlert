@@ -25,6 +25,14 @@ local TARGET_CVARS = {
     "floatingCombatTextSpellMechanicsOther",
     "floatingCombatTextCombatState",
     "floatingCombatTextReactives",
+    "floatingCombatTextDodgeParryMiss",
+    "floatingCombatTextCombatDamageAllSpells",
+    "floatingCombatTextLowManaHealth",
+    "floatingCombatTextEnergyGains",
+    "floatingCombatTextHonorGains",
+    "floatingCombatTextRepChanges",
+    "floatingCombatTextComboPoints",
+    "floatingCombatTextAuras",
 }
 
 local waiting = false
@@ -106,10 +114,20 @@ function ns:ApplyBlizzardSCT(silent)
     end
 end
 
+waitFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 waitFrame:SetScript("OnEvent", function(self, event)
     if event == "PLAYER_REGEN_ENABLED" then
         waiting = false
         self:UnregisterEvent("PLAYER_REGEN_ENABLED")
         ns:ApplyBlizzardSCT(true)
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        -- 延迟 1 秒二次确认关闭暴雪原生战斗文字，防止整合包/其他插件在登录后把它改回 1
+        if C_Timer and C_Timer.After then
+            C_Timer.After(1.0, function()
+                if ns.ApplyBlizzardSCT then
+                    ns:ApplyBlizzardSCT(true)
+                end
+            end)
+        end
     end
 end)
