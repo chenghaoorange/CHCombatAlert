@@ -1,4 +1,4 @@
--- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.23)
+-- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.24)
 -- 特性：
 -- 1. SetFormattedText 单 FontString 原生渲染 Secret Value 前缀/后缀，严丝合缝零错位
 -- 2. 4 种轨迹风格（喷泉弧线 / 左右分流 / 烟花散射 / 经典直上）+ 数学一致的 2D 防碰撞推开
@@ -909,45 +909,42 @@ local function ComputeInitialTrajectory(trackKey, opts, motionMode, activeList, 
     local arcAmp = 0
 
     if trackKey == "outgoing" and (opts.isMainTarget == false) and opts.plateUnit and (ns.db.plateAnchor ~= false) and not opts.isWord then
-        -- 仅【副目标 AoE】使用紧凑扇形（避免串到旁边另一只怪血条上）；主目标 100% 启用完整轨迹空间！
-        local subLanes = { 0, -24, 24 }
-        local lx = PickLeastCrowdedLane(subLanes, activeList, anchorFrame, true)
-        startX = lx + math.random(-2, 2)
-        startY = startY + math.random(0, 4)
-        arcDir = (startX < 0) and -1 or ((startX > 0) and 1 or ((math.random(0, 1) == 0) and -1 or 1))
-        arcAmp = math.random(3, 7)
+        -- 副目标 AoE：同样采用蝴蝶双翼紧凑镜像对称（数字[图标] ↔ [图标]数字），避免任何偏左或串怪！
+        fountainSideToggle = -fountainSideToggle
+        local side = fountainSideToggle
+        startX = startX + side * 10
+        startY = startY + math.random(0, 3)
+        arcDir = side
+        arcAmp = 6
+        opts._fountainAlign = (side < 0) and "RIGHT" or "LEFT"
     elseif trackKey == "outgoing" and not opts.isWord then
+        -- 全部 4 种轨迹统一采用蝴蝶双翼绝对镜像对称（左翼 RIGHT 数字[图标] ↔ 右翼 LEFT [图标]数字），
+        -- 无论选哪种轨迹，对称中心永远 100% 钉死在怪物血条正中央！
+        fountainSideToggle = -fountainSideToggle
+        local side = fountainSideToggle -- -1 左, +1 右
+        opts._fountainAlign = (side < 0) and "RIGHT" or "LEFT"
+        arcDir = side
+
         if motionMode == "split" then
-            splitSideToggle = -splitSideToggle
-            arcDir = splitSideToggle
-            startX = startX + arcDir * (opts.isCrit and 20 or math.random(28, 42))
-            startY = startY + (opts.isCrit and 6 or math.random(0, 4))
-            arcAmp = opts.isCrit and 18 or math.random(14, 24)
+            -- 左右分流：宽幅对称优雅弧线
+            startX = startX + side * (opts.isCrit and 18 or 24)
+            startY = startY + (opts.isCrit and 6 or 0)
+            arcAmp = opts.isCrit and 18 or 16
         elseif motionMode == "burst" then
-            local pool = opts.isCrit and CRIT_LANES or OUTGOING_LANES
-            local baseSlotX = PickLeastCrowdedLane(pool, activeList, anchorFrame, opts.isCrit)
-            startX = startX + baseSlotX * 0.65 + math.random(-2, 2)
-            startY = startY + (opts.isCrit and 6 or math.random(0, 4))
-            arcDir = (baseSlotX < 0) and -1 or ((baseSlotX > 0) and 1 or ((math.random(0, 1) == 0) and -1 or 1))
-            arcAmp = opts.isCrit and math.random(18, 28) or math.random(14, 24)
+            -- 烟花散射：对称爆发外抛
+            startX = startX + side * 14
+            startY = startY + (opts.isCrit and 6 or 0)
+            arcAmp = opts.isCrit and 22 or 18
         elseif motionMode == "classic" then
-            local classicLanes = { 0, -26, 26 }
-            startX = startX + PickLeastCrowdedLane(classicLanes, activeList, anchorFrame, true) + math.random(-2, 2)
+            -- 经典直上：紧贴中轴平稳对称上浮
+            startX = startX + side * 10
             startY = startY + (opts.isCrit and 6 or 0)
-            arcDir = (startX < 0) and -1 or 1
-            arcAmp = math.random(1, 4)
+            arcAmp = 3
         else
-            -- fountain 默认紧凑镜像对称“左一个、右一个”：
-            -- 左槽 (side=-1)：RIGHT 对齐钉死在 x=-14px，整块紧致向左延伸并轻盈向左划弧；
-            -- 右槽 (side=+1)：LEFT  对齐钉死在 x=+14px，整块紧致向右延伸并轻盈向右划弧；
-            fountainSideToggle = -fountainSideToggle
-            local side = fountainSideToggle -- -1 左, +1 右
-            local gapFromCenter = 14
-            startX = startX + side * gapFromCenter
+            -- fountain 默认喷泉弧线：紧致均衡对称交替
+            startX = startX + side * 14
             startY = startY + (opts.isCrit and 6 or 0)
-            arcDir = side
             arcAmp = opts.isCrit and 12 or 8
-            opts._fountainAlign = (side < 0) and "RIGHT" or "LEFT"
         end
     elseif trackKey == "outgoing" and opts.isWord then
         arcDir = (startX < 0) and -1 or ((startX > 0) and 1 or 0)
