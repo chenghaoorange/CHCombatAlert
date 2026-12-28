@@ -1,4 +1,4 @@
--- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.20)
+-- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.21)
 -- 特性：
 -- 1. SetFormattedText 单 FontString 原生渲染 Secret Value 前缀/后缀，严丝合缝零错位
 -- 2. 4 种轨迹风格（喷泉弧线 / 左右分流 / 烟花散射 / 经典直上）+ 数学一致的 2D 防碰撞推开
@@ -920,23 +920,18 @@ local function ComputeInitialTrajectory(trackKey, opts, motionMode, activeList, 
             arcDir = (startX < 0) and -1 or 1
             arcAmp = math.random(1, 4)
         else
-            -- fountain 默认严格“左一个、右一个”左右交替分流：
-            -- 以真实怪物血条中心为轴心，无论暴击、直伤、平砍还是 DoT，严格按左(-52/-92) ↔ 右(+52/+92) 交替划出对称弧线！
+            -- fountain 默认绝对镜像对称“左一个、右一个”：
+            -- 左槽 (side=-1)：RIGHT 对齐钉死在 x=-38px，整块向左延伸并向左划弧；
+            -- 右槽 (side=+1)：LEFT  对齐钉死在 x=+38px，整块向右延伸并向右划弧；
+            -- 完全不受图标宽度与 Secret 数字位数估算误差影响，数学上 100% 以怪物血条正中央为对称轴！
             fountainSideToggle = -fountainSideToggle
             local side = fountainSideToggle -- -1 左, +1 右
-            local pool
-            if opts.isCrit then
-                pool = (side > 0) and { 52, 92, -52, -92 } or { -52, -92, 52, 92 }
-            elseif opts.isStream then
-                pool = (side > 0) and { 60, 102, -60, -102 } or { -60, -102, 60, 102 }
-            else
-                pool = (side > 0) and { 56, 98, -56, -98 } or { -56, -98, 56, 98 }
-            end
-            local baseSlotX = PickLeastCrowdedLane(pool, activeList, anchorFrame, true)
-            startX = startX + baseSlotX + math.random(-2, 2)
-            startY = startY + (opts.isCrit and 6 or math.random(0, 3))
-            arcDir = (baseSlotX < 0) and -1 or 1
-            arcAmp = opts.isCrit and math.random(8, 14) or math.random(6, 12)
+            local gapFromCenter = 38
+            startX = startX + side * gapFromCenter
+            startY = startY + (opts.isCrit and 6 or 0)
+            arcDir = side
+            arcAmp = opts.isCrit and 16 or 12
+            opts._fountainAlign = (side < 0) and "RIGHT" or "LEFT"
         end
     elseif trackKey == "outgoing" and opts.isWord then
         arcDir = (startX < 0) and -1 or ((startX > 0) and 1 or 0)
@@ -1101,6 +1096,9 @@ function ns:AddMessage(opts)
         end
     end
     local startX, startY, arcDir, arcAmp = ComputeInitialTrajectory(trackKey, trajOpts, motionMode, list, plateFrame)
+    if trajOpts._fountainAlign then
+        itemAlign = trajOpts._fountainAlign
+    end
 
     -- 主次目标双维分层：去除主目标 1.18x 冗余图标膨胀；次目标缩小(0.72x/0.64x)+柔和半透明+轻快消散
     local densityScale = 1.0
