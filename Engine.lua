@@ -1,4 +1,4 @@
--- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.19)
+-- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.20)
 -- 特性：
 -- 1. SetFormattedText 单 FontString 原生渲染 Secret Value 前缀/后缀，严丝合缝零错位
 -- 2. 4 种轨迹风格（喷泉弧线 / 左右分流 / 烟花散射 / 经典直上）+ 数学一致的 2D 防碰撞推开
@@ -336,14 +336,6 @@ local function AcquireItem(parentFrame)
     item:SetSize(220, 48)
     item:SetClampedToScreen(clampScreen)
 
-    -- 隐形高净空钳制基座：高度设为屏幕顶部保留净空，开启 SetClampedToScreen(true)，
-    -- 即使姓名板坐标在受限战斗中为 Secret Value，C++ 渲染层也会自动将高于上限线的出生点压回最高弹出高度线！
-    local spawnBase = CreateFrame("Frame", nil, UIParent)
-    spawnBase:SetSize(16, 220)
-    spawnBase:SetClampedToScreen(true)
-    spawnBase:Hide()
-    item.spawnBase = spawnBase
-
     local iconBorder = item:CreateTexture(nil, "BORDER")
     iconBorder:SetColorTexture(0.05, 0.05, 0.08, 0.92)
     item.iconBorder = iconBorder
@@ -366,10 +358,6 @@ local function ReleaseItem(item)
     item:ClearAllPoints()
     item:SetParent(UIParent)
     if item.SetScale then item:SetScale(1.0) end
-    if item.spawnBase then
-        item.spawnBase:Hide()
-        item.spawnBase:ClearAllPoints()
-    end
     item.icon:SetTexture(nil)
     item.text:SetText("")
     item.text:SetAlpha(1)
@@ -703,10 +691,7 @@ end
 
 local function ApplySingleItemAnchor(item, st, holder)
     local invScale = 1.0 / math.max(0.25, item.animScale or 1.0)
-    if item.useSpawnBase and item.spawnBase and st.targetHolder and st.targetHolder ~= holder and st.targetHolder ~= ceilingHolder then
-        item:ClearAllPoints()
-        item:SetPoint(item.align, item.spawnBase, "BOTTOM", st.curX * invScale, st.curY * invScale)
-    elseif st.targetHolder then
+    if st.targetHolder then
         local drawY = st.curY + (item.anchorOffsetY or 0)
         if st.targetHolder == ceilingHolder and item.ceilingMaxRise and drawY > item.ceilingMaxRise then
             drawY = item.ceilingMaxRise
@@ -1277,22 +1262,9 @@ function ns:AddMessage(opts)
     item.useSpawnBase = false
 
     local initScaleInv = 1.0 / math.max(0.25, item.animScale or 1.0)
-    if plateFrame and plateFrame ~= ceilingHolder and item.spawnBase then
-        -- C++ 原生顶边净空硬件双保险：
-        -- 将隐形 spawnBase 的高度设为屏幕顶部保留高度 (1 - maxNormY) * uiH 并开启 SetClampedToScreen(true)，
-        -- 即使战斗中姓名板坐标为 Secret Value 或镜头中途下压导致血条冲顶，C++ 布局引擎也会自动将出生点钉死在最高弹出高度线！
-        local headroomH = math.max(80, math.floor(uiH * (1.0 - maxNormY) + 0.5))
-        item.spawnBase:SetSize(16, headroomH)
-        item.spawnBase:ClearAllPoints()
-        item.spawnBase:SetPoint("BOTTOM", plateFrame, "TOP", 0, plateLift)
-        item.spawnBase:Show()
-        item.useSpawnBase = true
-        item:SetPoint(item.align, item.spawnBase, "BOTTOM", startX * initScaleInv, startY * initScaleInv)
-    else
-        local anchorTarget = plateFrame or track.holder
-        local anchorPoint = (plateFrame and plateFrame ~= ceilingHolder) and "TOP" or "CENTER"
-        item:SetPoint(item.align, anchorTarget, anchorPoint, startX * initScaleInv, (startY + item.anchorOffsetY) * initScaleInv)
-    end
+    local anchorTarget = plateFrame or track.holder
+    local anchorPoint = (plateFrame and plateFrame ~= ceilingHolder) and "TOP" or "CENTER"
+    item:SetPoint(item.align, anchorTarget, anchorPoint, startX * initScaleInv, (startY + item.anchorOffsetY) * initScaleInv)
     item:SetAlpha(alphaMult)
     table.insert(list, item)
 

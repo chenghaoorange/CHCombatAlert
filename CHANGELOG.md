@@ -1,5 +1,11 @@
 # 更新日志 (Changelog)
 
+## v2.9.20 (2026-12-28)
+
+### 彻底移除 `spawnBase` 跨缩放锚点，让伤害 100% 以怪物血条正中央为对称轴
+- **实锤根因**：`item.spawnBase`（父级 `UIParent`, `scale=0.71`）与 `plateFrame`（父级 `WorldFrame`, `scale=1.0`）存在跨缩放锚定偏差，导致即使切换至 `healthBar` 且开启严格左右交替，整个对称轴仍被整体拉偏约 `100~150px` 到怪物左侧！
+- **修复（[Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）**：彻底移除 `spawnBase` 中间层，所有飘字直接锚定到 `plateFrame.UnitFrame.healthBar` 的 `"TOP"`（高大 BOSS 仍由已精确归一化的 `ceilingHolder` 封顶），`x = 0` 数学上 100% 钉死在怪物血条正中央，左 `-52`、右 `+52` 绝对对称！
+
 ## v2.9.19 (2026-12-28)
 
 ### 修复姓名板锚点整体偏左：直连真实血条 `UnitFrame.healthBar` 中心
