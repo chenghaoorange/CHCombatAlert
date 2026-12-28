@@ -1,5 +1,11 @@
 # 更新日志 (Changelog)
 
+## v2.9.16 (2026-12-28)
+
+### 彻底移除导致暴击图标及首位数字被切掉（如 `07`）的 `zeroBar/clipFrame` 裁剪层
+- **实锤根因**：用户验证 `enableFloatingCombatText = 0` 与 `floatingCombatTextCombatDamage_v2 = 0` 后，截图正上方仍出现被从左垂直切掉图标与首位数字的金色暴击数字 **`07`**（原为 `x07`）。真凶正是 `zeroBar` (`StatusBar`) + `clipFrame` (`SetClipsChildren`) 在暴击 `SetScale` 弹性缩放动画中裁掉了左侧图标及部分数字！
+- **修复（[Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）**：彻底移除 `zeroBar` 与 `clipFrame`，恢复 `iconBorder`、`icon`、`text` 直接挂载在 `item` 上原生无裁剪渲染，100% 保证每一发暴击与普通伤害的图标及完整数字锐利显示！
+
 ## v2.9.15 (2026-12-28)
 
 ### 视觉布局升级：伤害通道居中偏右 + 特殊效果文字统一移至右侧 + 强化暴雪原版关闭
