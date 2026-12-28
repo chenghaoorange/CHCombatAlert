@@ -1,4 +1,4 @@
--- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.17)
+-- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.18)
 -- 特性：
 -- 1. SetFormattedText 单 FontString 原生渲染 Secret Value 前缀/后缀，严丝合缝零错位
 -- 2. 4 种轨迹风格（喷泉弧线 / 左右分流 / 烟花散射 / 经典直上）+ 数学一致的 2D 防碰撞推开
@@ -935,32 +935,23 @@ local function ComputeInitialTrajectory(trackKey, opts, motionMode, activeList, 
             arcDir = (startX < 0) and -1 or 1
             arcAmp = math.random(1, 4)
         else
-            -- fountain 默认严格左右对称平均分流：
-            -- 暴击与直伤围绕正上方 C 位对称分布 (0, +56, -56)；DoT/引导/平砍严格左右交替飞向两翼 (-52 / +52 / -96 / +96)！
+            -- fountain 默认严格“左一个、右一个”左右交替分流：
+            -- 无论暴击、直伤、平砍还是 DoT，全局按左(-62/-104) ↔ 右(+62/+104) 严格交替向外划出优美弧线，视觉对称均衡！
+            fountainSideToggle = -fountainSideToggle
+            local side = fountainSideToggle -- -1 左, +1 右
             local pool
-            local preferCenter = false
             if opts.isCrit then
-                pool = CRIT_LANES
-                preferCenter = true
+                pool = (side > 0) and { 58, 102, -58, -102 } or { -58, -102, 58, 102 }
             elseif opts.isStream then
-                fountainSideToggle = -fountainSideToggle
-                pool = (fountainSideToggle > 0) and { 52, 96, -52, -96 } or { -52, -96, 52, 96 }
-                preferCenter = true
+                pool = (side > 0) and { 66, 110, -66, -110 } or { -66, -110, 66, 110 }
             else
-                pool = OUTGOING_LANES
-                preferCenter = true
+                pool = (side > 0) and { 62, 106, -62, -106 } or { -62, -106, 62, 106 }
             end
-            local baseSlotX = PickLeastCrowdedLane(pool, activeList, anchorFrame, preferCenter)
+            local baseSlotX = PickLeastCrowdedLane(pool, activeList, anchorFrame, true)
             startX = startX + baseSlotX + math.random(-2, 2)
             startY = startY + (opts.isCrit and 6 or math.random(0, 3))
-            arcDir = (baseSlotX < 0) and -1 or ((baseSlotX > 0) and 1 or 0)
-            if math.abs(baseSlotX) >= 56 then
-                arcAmp = math.random(6, 12)
-            elseif math.abs(baseSlotX) >= 20 then
-                arcAmp = math.random(4, 8)
-            else
-                arcAmp = opts.isCrit and 0 or math.random(0, 3)
-            end
+            arcDir = (baseSlotX < 0) and -1 or 1
+            arcAmp = opts.isCrit and math.random(8, 14) or math.random(6, 12)
         end
     elseif trackKey == "outgoing" and opts.isWord then
         arcDir = (startX < 0) and -1 or ((startX > 0) and 1 or 0)
