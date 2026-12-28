@@ -1,4 +1,4 @@
--- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.22)
+-- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.23)
 -- 特性：
 -- 1. SetFormattedText 单 FontString 原生渲染 Secret Value 前缀/后缀，严丝合缝零错位
 -- 2. 4 种轨迹风格（喷泉弧线 / 左右分流 / 烟花散射 / 经典直上）+ 数学一致的 2D 防碰撞推开
@@ -491,7 +491,21 @@ local function LayoutItem(item, curFontSize)
         item.iconBorder:SetSize(outer, outer)
         item.icon:SetSize(inner, inner)
 
-        if iconSide == "RIGHT" then
+        if item.align == "RIGHT" then
+            -- 左翼镜像对称（100% 遵守 Secret 沙箱，零估算虚宽！）：
+            -- 图标最右缘钉死在 x = -14px（紧贴怪物血条中轴线），文字右对齐紧贴图标左侧！
+            item.iconBorder:SetPoint("RIGHT", item, "RIGHT", 0, 0)
+            item.icon:SetPoint("CENTER", item.iconBorder, "CENTER", 0, 0)
+            item.text:SetJustifyH("RIGHT")
+            item.text:SetPoint("RIGHT", item.iconBorder, "LEFT", -gap, 0)
+        elseif item.align == "LEFT" then
+            -- 右翼镜像对称：
+            -- 图标最左缘钉死在 x = +14px（紧贴怪物血条中轴线），文字左对齐紧贴图标右侧！
+            item.iconBorder:SetPoint("LEFT", item, "LEFT", 0, 0)
+            item.icon:SetPoint("CENTER", item.iconBorder, "CENTER", 0, 0)
+            item.text:SetJustifyH("LEFT")
+            item.text:SetPoint("LEFT", item.iconBorder, "RIGHT", gap, 0)
+        elseif iconSide == "RIGHT" then
             item.text:SetJustifyH("RIGHT")
             item.text:SetPoint("LEFT", item, anchor, startX, 0)
             item.iconBorder:SetPoint("LEFT", item, anchor, startX + textWidth + gap, 0)
