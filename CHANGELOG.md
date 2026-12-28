@@ -1,5 +1,13 @@
 # 更新日志 (Changelog)
 
+## v2.9.26 (2026-12-28)
+
+### 修复远程/站远未平砍时误弹出队友平砍伤害
+- **修复（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）**：
+  - 加固 `IsPlayerMeleeSwingActive` 多重近战距离硬校验：在 `6603` 自动攻击判定之外，新增 `CheckInteractDistance("target", 3)`（~9.9 码）与本职业真实近战技能距离校验；
+  - 修复 `C_Spell.IsSpellInRange(6603, "target")` 返回 `nil` 时被误判为“在近战范围内”的问题；
+  - 组队/团本中若全部距离 API 未能明确确认在近战范围内且目标并未在打自己，则保守拦截，彻底杜绝站在 20 码外把团本队友物理伤害误显示成 `[平砍剑]`。
+
 ## v2.9.25 (2026-12-28)
 
 ### 修复组队战斗中免疫提示图标错配与双连弹
