@@ -1,5 +1,11 @@
 # 更新日志 (Changelog)
 
+## v2.9.22 (2026-12-28)
+
+### 修复 `[图标]` 与数字间的空洞，收紧镜像对称间距至黄金 `±14px`
+- **修复图标与数字隔开过大（[Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）**：`LayoutItem` 此前让 `item.text` 保持 `SetJustifyH("CENTER")`，导致 1 位/短数字（如 `0`）与左侧图标之间出现明显空洞；现改为带图标时左对齐紧贴 `iconBorder` 右侧 `gap`，图标与数字严丝合缝。
+- **收紧对称间距（[Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）**：`gapFromCenter` 从 `38` 收紧至 **`14`**、`arcAmp` 收紧至 **`8~12`**，左右对称中心保持钉死在怪物血条正中央，同时不再拉得过宽。
+
 ## v2.9.21 (2026-12-28)
 
 ### 彻底重构喷泉对称算法：`RIGHT @ -38px` ↔ `LEFT @ +38px` 绝对镜像对称

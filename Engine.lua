@@ -1,4 +1,4 @@
--- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.21)
+-- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.22)
 -- 特性：
 -- 1. SetFormattedText 单 FontString 原生渲染 Secret Value 前缀/后缀，严丝合缝零错位
 -- 2. 4 种轨迹风格（喷泉弧线 / 左右分流 / 烟花散射 / 经典直上）+ 数学一致的 2D 防碰撞推开
@@ -492,15 +492,18 @@ local function LayoutItem(item, curFontSize)
         item.icon:SetSize(inner, inner)
 
         if iconSide == "RIGHT" then
+            item.text:SetJustifyH("RIGHT")
             item.text:SetPoint("LEFT", item, anchor, startX, 0)
             item.iconBorder:SetPoint("LEFT", item, anchor, startX + textWidth + gap, 0)
             item.icon:SetPoint("CENTER", item.iconBorder, "CENTER", 0, 0)
         else
+            item.text:SetJustifyH("LEFT")
             item.iconBorder:SetPoint("LEFT", item, anchor, startX, 0)
             item.icon:SetPoint("CENTER", item.iconBorder, "CENTER", 0, 0)
             item.text:SetPoint("LEFT", item.iconBorder, "RIGHT", gap, 0)
         end
     else
+        item.text:SetJustifyH(item.align or "CENTER")
         item.text:SetPoint(anchor, item, anchor, 0, 0)
     end
 end
@@ -920,17 +923,16 @@ local function ComputeInitialTrajectory(trackKey, opts, motionMode, activeList, 
             arcDir = (startX < 0) and -1 or 1
             arcAmp = math.random(1, 4)
         else
-            -- fountain 默认绝对镜像对称“左一个、右一个”：
-            -- 左槽 (side=-1)：RIGHT 对齐钉死在 x=-38px，整块向左延伸并向左划弧；
-            -- 右槽 (side=+1)：LEFT  对齐钉死在 x=+38px，整块向右延伸并向右划弧；
-            -- 完全不受图标宽度与 Secret 数字位数估算误差影响，数学上 100% 以怪物血条正中央为对称轴！
+            -- fountain 默认紧凑镜像对称“左一个、右一个”：
+            -- 左槽 (side=-1)：RIGHT 对齐钉死在 x=-14px，整块紧致向左延伸并轻盈向左划弧；
+            -- 右槽 (side=+1)：LEFT  对齐钉死在 x=+14px，整块紧致向右延伸并轻盈向右划弧；
             fountainSideToggle = -fountainSideToggle
             local side = fountainSideToggle -- -1 左, +1 右
-            local gapFromCenter = 38
+            local gapFromCenter = 14
             startX = startX + side * gapFromCenter
             startY = startY + (opts.isCrit and 6 or 0)
             arcDir = side
-            arcAmp = opts.isCrit and 16 or 12
+            arcAmp = opts.isCrit and 12 or 8
             opts._fountainAlign = (side < 0) and "RIGHT" or "LEFT"
         end
     elseif trackKey == "outgoing" and opts.isWord then
