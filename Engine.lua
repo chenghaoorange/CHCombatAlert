@@ -1,4 +1,4 @@
--- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.18)
+-- CHCombatAlert 滚动动画与轨道管理引擎 (v2.9.19)
 -- 特性：
 -- 1. SetFormattedText 单 FontString 原生渲染 Secret Value 前缀/后缀，严丝合缝零错位
 -- 2. 4 种轨迹风格（喷泉弧线 / 左右分流 / 烟花散射 / 经典直上）+ 数学一致的 2D 防碰撞推开
@@ -936,16 +936,16 @@ local function ComputeInitialTrajectory(trackKey, opts, motionMode, activeList, 
             arcAmp = math.random(1, 4)
         else
             -- fountain 默认严格“左一个、右一个”左右交替分流：
-            -- 无论暴击、直伤、平砍还是 DoT，全局按左(-62/-104) ↔ 右(+62/+104) 严格交替向外划出优美弧线，视觉对称均衡！
+            -- 以真实怪物血条中心为轴心，无论暴击、直伤、平砍还是 DoT，严格按左(-52/-92) ↔ 右(+52/+92) 交替划出对称弧线！
             fountainSideToggle = -fountainSideToggle
             local side = fountainSideToggle -- -1 左, +1 右
             local pool
             if opts.isCrit then
-                pool = (side > 0) and { 58, 102, -58, -102 } or { -58, -102, 58, 102 }
+                pool = (side > 0) and { 52, 92, -52, -92 } or { -52, -92, 52, 92 }
             elseif opts.isStream then
-                pool = (side > 0) and { 66, 110, -66, -110 } or { -66, -110, 66, 110 }
+                pool = (side > 0) and { 60, 102, -60, -102 } or { -60, -102, 60, 102 }
             else
-                pool = (side > 0) and { 62, 106, -62, -106 } or { -62, -106, 62, 106 }
+                pool = (side > 0) and { 56, 98, -56, -98 } or { -56, -98, 56, 98 }
             end
             local baseSlotX = PickLeastCrowdedLane(pool, activeList, anchorFrame, true)
             startX = startX + baseSlotX + math.random(-2, 2)
@@ -1058,12 +1058,25 @@ function ns:AddMessage(opts)
     local plateLift = math.floor(((opts.isMainTarget == false) and 18 or 24) * plateLiftScale + 0.5)
 
     -- 只有在同一锚点空间（未单独挂到不同姓名板上）时做 2D 防碰撞推开，与 EvalTrajectory 完全一致
+    -- 核心修复：WoW 姓名板外层容器 plateFrame 在部分布局下宽于可见血条导致水平中心偏左 ~70px，
+    -- 优先锚定到真正居中显示的 UnitFrame.healthBar（兜底 plateFrame），确保左右交替严格以怪物血条正中央为轴心！
     local usePlate = (trackKey == "outgoing" and opts.plateUnit and (ns.db.plateAnchor ~= false) and C_NamePlate and C_NamePlate.GetNamePlateForUnit)
     local plateFrame = nil
     if usePlate then
         local ok, pf = pcall(C_NamePlate.GetNamePlateForUnit, opts.plateUnit)
         if ok and pf and not ns:IsSecret(pf) then
-            plateFrame = pf
+            local uf = pf.UnitFrame
+            if uf and not ns:IsSecret(uf) then
+                if uf.healthBar and not ns:IsSecret(uf.healthBar) then
+                    plateFrame = uf.healthBar
+                elseif uf.HealthBarsContainer and not ns:IsSecret(uf.HealthBarsContainer) then
+                    plateFrame = uf.HealthBarsContainer
+                else
+                    plateFrame = uf
+                end
+            else
+                plateFrame = pf
+            end
         end
     end
 

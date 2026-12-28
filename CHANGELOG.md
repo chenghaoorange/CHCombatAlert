@@ -1,5 +1,11 @@
 # 更新日志 (Changelog)
 
+## v2.9.19 (2026-12-28)
+
+### 修复姓名板锚点整体偏左：直连真实血条 `UnitFrame.healthBar` 中心
+- **根因**：此前伤害直接锚定在姓名板外层容器 `plateFrame` 上；在无限服 (`16001`) 姓名板布局下，外层容器水平中心比实际可见血条偏左约 `70px`，导致左右交替始终偏在怪物血条左边。
+- **修复（[Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）**：优先锚定至真正居中可见的 **`plateFrame.UnitFrame.healthBar`**（次选 `HealthBarsContainer` / `UnitFrame`，兜底 `plateFrame`），并同步收敛交替间距为 **`±52 / ±92`**，让“左一个、右一个”精准围绕怪物血条正中央对称绽放！
+
 ## v2.9.18 (2026-12-28)
 
 ### 输出伤害改为全类型严格“左一个、右一个”交替喷泉分布
