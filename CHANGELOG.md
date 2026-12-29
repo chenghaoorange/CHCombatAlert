@@ -1,5 +1,12 @@
 # 更新日志 (Changelog)
 
+## v2.9.27 (2026-12-30)
+
+### 紧急修复：移除战斗中受限距离 API，恢复副本近战伤害正常显示
+- **修复（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）**：
+  - 移除 `v2.9.26` 引入的 `CheckInteractDistance("target", 3)`（现代客户端战斗/副本环境下会误返回 `false` 导致平砍全部被拦截）以及跨形态误报 `false` 的 `IsSpellInRange(6807)` 检测；
+  - 改为仅采信 `6603` 自动攻击距离的明确 `false/0` 返回值；在组队且距离未知、目标未打自己时，仅要求客户端当前点亮 `IsCurrentSpell(6603)` 自动攻击框——既不误杀正常近战伤害，又防止残留 `isAutoAttacking` 误弹远处队友平砍。
+
 ## v2.9.26 (2026-12-28)
 
 ### 修复远程/站远未平砍时误弹出队友平砍伤害

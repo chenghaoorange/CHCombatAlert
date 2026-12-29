@@ -150,29 +150,20 @@ local function IsPlayerMeleeSwingActive(now)
     if swingAvailable and (now - lastSwingTime) <= SWING_MATCH_WINDOW then
         return true
     end
-    local autoOn = isAutoAttacking
-    if not autoOn and IsCurrentSpell then
+
+    local cur6603 = false
+    if IsCurrentSpell then
         local ok, cur = pcall(IsCurrentSpell, 6603)
         if ok and (not ns:IsSecret(cur)) and cur == true then
-            autoOn = true
+            cur6603 = true
         end
     end
+
+    local autoOn = isAutoAttacking or cur6603
     if not autoOn then return false end
 
-    -- 多重近战距离硬校验：解决 16001 客户端中 C_Spell.IsSpellInRange(6603, "target") 返回 nil 时被误放行，
-    -- 导致玩家站在 20 码外未平砍，却把团本/队伍队友的物理伤害误贴成自己 [平砍剑] 的严重 bug！
+    -- 检测自动攻击距离（仅在 API 明确返回 false/0 时拦截，绝不使用战斗中受限的 CheckInteractDistance！）
     local sawConfirmedInRange = false
-    if CheckInteractDistance then
-        local ok, near = pcall(CheckInteractDistance, "target", 3) -- 3 = 决斗/近战交互距离 (~9.9 码)
-        if ok and (not ns:IsSecret(near)) then
-            if near == false then
-                return false
-            elseif near == true then
-                sawConfirmedInRange = true
-            end
-        end
-    end
-
     if C_Spell and C_Spell.IsSpellInRange then
         local ok, inRange = pcall(C_Spell.IsSpellInRange, 6603, "target")
         if ok and (not ns:IsSecret(inRange)) then
@@ -193,25 +184,10 @@ local function IsPlayerMeleeSwingActive(now)
         end
     end
 
-    -- 补充检测本职业真实近战技能（比 6603 自动攻击可靠得多，明确返回 false/0 立即拦截）
-    if C_Spell and C_Spell.IsSpellInRange and ST.getClassNextMeleeIds then
-        local ids = ST.getClassNextMeleeIds()
-        for i = 1, #ids do
-            local ok, inR = pcall(C_Spell.IsSpellInRange, ids[i], "target")
-            if ok and (not ns:IsSecret(inR)) then
-                if inR == false then
-                    return false
-                elseif inR == true then
-                    sawConfirmedInRange = true
-                end
-                break
-            end
-        end
-    end
-
-    -- 组队/团本保护：若全部距离 API 都返回 nil/Secret 未能确认在近战范围内，且目标并未在打自己，
-    -- 则保守拦截，宁可不误贴队友白字，绝不隔着 20 码弹出别人的平砍！
-    if not sawConfirmedInRange then
+    -- 组队/团本且距离 API 未能确认（返回 nil/Secret）时：
+    -- 若目标并非正在打自己，要求客户端当前确实点亮了 IsCurrentSpell(6603) 自动攻击框，
+    -- 既彻底避免因残留 isAutoAttacking 误弹远处队友的平砍，又绝不误杀正常近战伤害！
+    if not sawConfirmedInRange and not cur6603 then
         local inGroup = (IsInGroup and SafeUnitCheck(IsInGroup) == true) or (IsInRaid and SafeUnitCheck(IsInRaid) == true)
         if inGroup and SafeUnitCheck(UnitIsUnit, "targettarget", "player") ~= true then
             return false
