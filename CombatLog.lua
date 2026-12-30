@@ -13,6 +13,7 @@ local ST = {
     channelSchool             = nil,
     channelAoECd              = 0.60,
     channelAoEUnits           = {},
+    lastChannelPollAt         = 0,
     lastAnySpellCastId        = nil,
     lastAnySpellCastTime      = 0,
     lastAoEPassTime           = 0,
@@ -953,14 +954,15 @@ local function InspectSpellDamageProfile(spellId, isPetSpell)
         return { hasDamage = false, isPeriodic = false, isPureDot = false }
     end
 
-    -- 1. 命中无伤害黑名单或纯友善/被动法术 -> 直接永久缓存为无伤害！
-    if IsNonDamageByKeyword(name) or IsHelpfulOrPassiveOnly(spellId, name) then
+    -- 1. 命中纯无伤害黑名单 -> 直接永久缓存为无伤害！
+    if IsNonDamageByKeyword(name) then
         local prof = { hasDamage = false, isPeriodic = false, isPureDot = false }
         spellProfileCache[cacheKey] = prof
         return prof
     end
 
     -- 2. 【核心防误杀铁律】玩家已知真伤害 DoT / 引导技能（且未命中无伤害黑名单）100% 优先放行！
+    -- 绝不让 IsHelpfulOrPassiveOnly 把地狱烈焰/神圣新星等带自身效果或治疗效果的群体伤害技能误判成无伤害！
     -- 注意：宠物技能不套用玩家引导白名单，避免蓝胖子 0 伤害嘲讽“折磨”与玩家术士引导“折磨”重名混淆！
     local isKnownChannel = (not isPetSpell) and IsChannelSpellName(name)
     local isKnownDot     = (not isPetSpell) and IsDoTOrChannelSpell(spellId)
@@ -996,6 +998,13 @@ local function InspectSpellDamageProfile(spellId, isPetSpell)
             isPeriodic = true,
             isPureDot  = (not isKnownChannel) and (not isHybrid) and (isKnownPure and true or false),
         }
+        spellProfileCache[cacheKey] = prof
+        return prof
+    end
+
+    -- 2.5 纯友善/被动法术检查（放在已知引导/DoT 白名单之后，零误杀！）
+    if IsHelpfulOrPassiveOnly(spellId, name) then
+        local prof = { hasDamage = false, isPeriodic = false, isPureDot = false }
         spellProfileCache[cacheKey] = prof
         return prof
     end
@@ -1207,7 +1216,7 @@ local function GuessSpellSchool(spellId)
         return 2 -- 神圣
     elseif name:find("暗影", 1, true) or name:find("腐蚀", 1, true) or name:find("痛苦", 1, true) or name:find("灾祸", 1, true) or name:find("虹吸", 1, true) or name:find("折磨", 1, true) or name:find("吸取", 1, true) or name:find("无常", 1, true) or name:find("鬼影", 1, true) or name:find("厄运", 1, true) or name:find("末日", 1, true) or name:find("死亡缠绕", 1, true) or name:find("暗言术", 1, true) or name:find("吸血鬼", 1, true) or name:find("噬灵", 1, true) or name:find("精神鞭笞", 1, true) or name:find("精神灼烧", 1, true) or name:find("心灵震爆", 1, true) or name:find("血之疫病", 1, true) or name:find("枯萎凋零", 1, true) or name:find("黑箭", 1, true) or name:find("Shadow", 1, true) or name:find("Agony", 1, true) or name:find("Corruption", 1, true) or name:find("Torment", 1, true) then
         return 32 -- 暗影
-    elseif name:find("火", 1, true) or name:find("炎", 1, true) or name:find("烧尽", 1, true) or name:find("灼热", 1, true) or name:find("献祭", 1, true) or name:find("燃烧", 1, true) or name:find("点燃", 1, true) or name:find("熔岩", 1, true) or name:find("爆炸", 1, true) or name:find("Fire", 1, true) or name:find("Immolate", 1, true) or name:find("Incinerate", 1, true) then
+    elseif name:find("火", 1, true) or name:find("炎", 1, true) or name:find("焰", 1, true) or name:find("烧尽", 1, true) or name:find("灼热", 1, true) or name:find("献祭", 1, true) or name:find("燃烧", 1, true) or name:find("点燃", 1, true) or name:find("熔岩", 1, true) or name:find("爆炸", 1, true) or name:find("Fire", 1, true) or name:find("Hellfire", 1, true) or name:find("Immolate", 1, true) or name:find("Incinerate", 1, true) then
         return 4 -- 火焰
     elseif name:find("冰", 1, true) or name:find("寒", 1, true) or name:find("霜", 1, true) or name:find("暴风雪", 1, true) or name:find("Frost", 1, true) or name:find("Blizzard", 1, true) then
         return 16 -- 冰霜
@@ -1502,6 +1511,32 @@ local function IsAoESpell(spellId)
     end
     return false
 end
+
+local function BeginChannelState(spellId, now)
+    if not spellId or ns:IsSecret(spellId) then return end
+    ST.isChannelingDmg = true
+    ST.channelSpellId = spellId
+    ST.lastAnySpellCastId = spellId
+    ST.lastAnySpellCastTime = now
+    if IsAoESpell(spellId) then
+        local chName = ns:GetSpellName(spellId)
+        local chBase = GetBaseTickPeriod(chName, true)
+        ST.isChannelingAoE = true
+        ST.channelSchool = GuessSpellSchool(spellId)
+        ST.channelAoECd = math.max(0.45, chBase * GetPlayerHasteMult() * 0.65)
+        ST.channelAoEUnits = {}
+        Dbg(string.format("CH_AOE_ON id=%s name=%s school=%s cd=%.2f",
+            tostring(spellId),
+            ns:IsSecret(chName) and "SECRET" or tostring(chName),
+            tostring(ST.channelSchool),
+            ST.channelAoECd))
+    else
+        ST.isChannelingAoE = false
+        ST.channelSchool = nil
+        ST.channelAoEUnits = {}
+    end
+end
+ST.beginChannelState = BeginChannelState
 
 -- 将直伤攻击技能压入飞行等待队列（最多保留 3 条，防止暗影箭在空中飞时接瞬发技能互相顶掉！）
 local function PushDirectSpell(spellId)
@@ -2145,6 +2180,17 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local hasReadyDotSlot, hasCompatibleDotSlot, totalActiveSlots = InspectUnitDotSlots(unitTarget, isSameTarget, damageType, isDmgTypeKnown, isPhysicalDmg, isCrit, now)
                 local hasMeleeProc     = (isSameTarget and ST.meleeProcQuotaLeft > 0 and (now - ST.lastConfirmedMeleeAt) <= 0.15)
 
+                -- 终极兜底：若事件漏发或顺序倒置导致 ST.isChannelingAoE 尚未置位，低频查询暴雪引擎 UnitChannelInfo("player")
+                if (not ST.isChannelingAoE) and UnitChannelInfo and (now - ST.lastChannelPollAt) >= 0.20 then
+                    ST.lastChannelPollAt = now
+                    local okCh, chName, _, _, _, _, _, _, chSpellId = pcall(UnitChannelInfo, "player")
+                    if okCh and chName and (not ns:IsSecret(chName)) and type(chName) == "string" then
+                        local chSid = (chSpellId and not ns:IsSecret(chSpellId) and type(chSpellId) == "number") and chSpellId or nil
+                        if chSid and IsAoESpell(chSid) and ST.beginChannelState then
+                            ST.beginChannelState(chSid, now)
+                        end
+                    end
+                end
                 local unitKey = isSameTarget and "TARGET" or unitTarget
                 local hasChannelAoE = (ST.isChannelingAoE and ST.channelSpellId
                     and ((not isDmgTypeKnown) or (ST.channelSchool == nil) or (ST.channelSchool == damageType))
@@ -2732,25 +2778,11 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         local unit, _, spellId = arg1, arg2, arg3
         if not ns:IsSecret(unit) and unit == "player" and not ns:IsSecret(spellId) and spellId then
             local now = GetTime()
-            if not IsHealingSpell(spellId) and not IsSelfTargetedNonAoECast(spellId, now) and not IsNonDamageSpell(spellId) then
+            local isAoECh = IsAoESpell(spellId)
+            if not IsHealingSpell(spellId) and (isAoECh or not IsSelfTargetedNonAoECast(spellId, now)) and (isAoECh or not IsNonDamageSpell(spellId)) then
                 local sentInfo = recentSentTargets[spellId]
                 local explicitGuid = (sentInfo and (now - sentInfo.time) <= 2.0 and sentInfo.guid) or nil
-                ST.isChannelingDmg = true
-                ST.channelSpellId = spellId
-                ST.lastAnySpellCastId = spellId
-                ST.lastAnySpellCastTime = now
-                if IsAoESpell(spellId) then
-                    local chName = ns:GetSpellName(spellId)
-                    local chBase = GetBaseTickPeriod(chName, true)
-                    ST.isChannelingAoE = true
-                    ST.channelSchool = GuessSpellSchool(spellId)
-                    ST.channelAoECd = math.max(0.45, chBase * GetPlayerHasteMult() * 0.65)
-                    ST.channelAoEUnits = {}
-                else
-                    ST.isChannelingAoE = false
-                    ST.channelSchool = nil
-                    ST.channelAoEUnits = {}
-                end
+                ST.beginChannelState(spellId, now)
                 -- 引导暗影技能（如折磨/吸取生命/精神鞭笞）同步续期永久腐蚀术/暗言术：痛！
                 RefreshLinkedDotsOnCast(spellId, explicitGuid, now)
                 RegisterDotOrChannelSlot(spellId, true, explicitGuid)
@@ -2805,7 +2837,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                         RefreshLinkedDotsOnCast(spellId, explicitGuid, now)
 
                         if isCh then
-                            -- 读条引导技能（如折磨/吸取生命/精神鞭笞）：绝不进直伤队列，只走独立引导槽位！
+                            -- 读条引导技能（如折磨/吸取生命/精神鞭笞/地狱烈焰/火焰之雨/暴风雪/飓风）：绝不进直伤队列，只走独立引导/AoE 槽位！
+                            if (not ST.isChannelingAoE) and IsAoESpell(spellId) then
+                                ST.beginChannelState(spellId, now)
+                            end
                             RegisterDotOrChannelSlot(spellId, true, explicitGuid)
                         elseif isPure then
                             -- 纯 DoT（腐蚀术/痛苦灾祸/生命虹吸/痛等）：释放瞬间无直伤，只建独立 DoT 槽位！

@@ -1,5 +1,13 @@
 # 更新日志 (Changelog)
 
+## v2.9.29 (2026-12-30)
+
+### 彻底根治地狱烈焰及全部引导类 AoE 漏显问题
+- **修复（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）**：
+  - 将 `IsHelpfulOrPassiveOnly` 移到已知引导/DoT 白名单之后，彻底防止 **地狱烈焰 / 神圣新星** 等带自身或治疗标记的群体伤害技能被误判成无伤害；
+  - `GuessSpellSchool` 补齐 `"焰"` 与 `"Hellfire"` 映射到火焰系 (`4`)；
+  - 新增统一 `ST.beginChannelState` 三入口激活机制：`UNIT_SPELLCAST_CHANNEL_START`（已知 AoE 引导免疫 `IsSelfTargetedNonAoECast` / `IsHelpfulOrPassiveOnly` 误拦）、`UNIT_SPELLCAST_SUCCEEDED` 互补激活、以及 `OnUnitCombat` 内 `0.20s` 节流的 `UnitChannelInfo("player")` 实时兜底，确保 **地狱烈焰 / 火焰之雨 / 暴风雪 / 飓风 / 精神灼烧 / 乱射** 在任何目标状态下均全姓名板正常显示伤害。
+
 ## v2.9.28 (2026-12-30)
 
 ### 修复引导类 AoE 副目标伤害不显示（火焰之雨 / 暴风雪 / 飓风等）
