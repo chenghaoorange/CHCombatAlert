@@ -1,5 +1,12 @@
 # 更新日志 (Changelog)
 
+## v2.9.28 (2026-12-30)
+
+### 修复引导类 AoE 副目标伤害不显示（火焰之雨 / 暴风雪 / 飓风等）
+- **修复（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）**：
+  - 此前 `UNIT_SPELLCAST_CHANNEL_START` 仅在当前主目标 `target` 上注册了引导槽位，导致 **火焰之雨 / 暴风雪 / 飓风 / 地狱烈焰 / 精神灼烧 / 乱射** 等引导类 AoE 只能显示 1 只主目标的伤害，其余副目标全部漏显；
+  - 新增 `ST.isChannelingAoE` + `ST.channelSchool` + `ST.channelAoEUnits` 全姓名板引导 AoE 广播通道，严格按法术系别与单目标节拍冷却放行所有受击怪物的引导跳字，且在未选中目标/选着自己放地面 AoE 时同样正常显示。
+
 ## v2.9.27 (2026-12-30)
 
 ### 紧急修复：移除战斗中受限距离 API，恢复副本近战伤害正常显示

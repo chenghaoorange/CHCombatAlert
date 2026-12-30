@@ -9,6 +9,10 @@ local ST = {
     burstHitUnits             = {},
     channelSpellId            = nil,
     isChannelingDmg           = false,
+    isChannelingAoE           = false,
+    channelSchool             = nil,
+    channelAoECd              = 0.60,
+    channelAoEUnits           = {},
     lastAnySpellCastId        = nil,
     lastAnySpellCastTime      = 0,
     lastAoEPassTime           = 0,
@@ -2141,7 +2145,11 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local hasReadyDotSlot, hasCompatibleDotSlot, totalActiveSlots = InspectUnitDotSlots(unitTarget, isSameTarget, damageType, isDmgTypeKnown, isPhysicalDmg, isCrit, now)
                 local hasMeleeProc     = (isSameTarget and ST.meleeProcQuotaLeft > 0 and (now - ST.lastConfirmedMeleeAt) <= 0.15)
 
-                local hasAnyCandidate = hasPendingDirect or hasOwnBurst or hasAoEPass or hasOwnSwing or hasOwnPet or hasReadyDotSlot or hasMeleeProc
+                local unitKey = isSameTarget and "TARGET" or unitTarget
+                local hasChannelAoE = (ST.isChannelingAoE and ST.channelSpellId
+                    and ((not isDmgTypeKnown) or (ST.channelSchool == nil) or (ST.channelSchool == damageType))
+                    and ((not ST.channelAoEUnits[unitKey]) or now >= ST.channelAoEUnits[unitKey]))
+                local hasAnyCandidate = hasPendingDirect or hasOwnBurst or hasAoEPass or hasOwnSwing or hasOwnPet or hasReadyDotSlot or hasMeleeProc or hasChannelAoE
 
                 if inCombat == false and not hasAnyCandidate then
                     return
@@ -2161,7 +2169,6 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 end
 
                 -- 用统一 unitKey（target 与指向它的 nameplateN 视为同一只怪）
-                local unitKey = isSameTarget and "TARGET" or unitTarget
                 local tankingTarget = isSameTarget and SafeUnitCheck(UnitIsUnit, "targettarget", "player")
                 local matchedBurst = hasOwnBurst and (not ST.burstHitUnits[unitKey])
 
@@ -2227,6 +2234,9 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                             iconScale = 0.94
                             alphaMult = isCrit and 1.00 or 0.96
                             isDotTick = false
+                            if ST.isChannelingAoE then
+                                ST.channelAoEUnits[unitKey] = now + ST.channelAoECd
+                            end
                             matchTag = "CH_SLOT:" .. tostring(dotSlot.name)
                         else
                             fontScale = 0.90
@@ -2235,6 +2245,16 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                             isDotTick = true
                             matchTag = "DOT_SLOT:" .. tostring(dotSlot.name)
                         end
+                    elseif hasChannelAoE then
+                        -- 3.2 引导类 AoE 副目标全姓名板广播（火焰之雨 / 暴风雪 / 飓风 / 地狱烈焰 / 精神灼烧 / 乱射等）：
+                        -- 严格受 channelSchool 法术系别与单目标节拍冷却约束，解决只显示主目标 1 只怪、其余副目标全部漏显的问题！
+                        icon = ns:GetSpellIcon(ST.channelSpellId) or icon
+                        ST.channelAoEUnits[unitKey] = now + ST.channelAoECd
+                        isStream = true
+                        fontScale = 0.88
+                        iconScale = 0.90
+                        alphaMult = isCrit and 1.00 or 0.95
+                        matchTag = "CH_AOE"
                     elseif matchedProc then
                         -- 3.5 玩家近战命中同帧伴生的圣印/火舌/冰封/风怒/速效毒药触发伤害
                         icon = procIcon or ns:GetAutoAttackIcon()
@@ -2640,6 +2660,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         ST.queuedNextMeleeGraceUntil = 0
         ST.lastDirectHitSpellId = nil
         ST.lastDirectHitSpellAt = 0
+        ST.isChannelingAoE = false
+        ST.channelSchool = nil
+        ST.channelAoEUnits = {}
         ST.burstHitUnits = {}
         -- 脱战自动清理已过期的怪物 DoT 追踪表与施法目标缓存，避免长时间副本/刷怪内存累积与全表遍历开销
         for guid, entry in pairs(knownDotTargets) do
@@ -2716,6 +2739,18 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                 ST.channelSpellId = spellId
                 ST.lastAnySpellCastId = spellId
                 ST.lastAnySpellCastTime = now
+                if IsAoESpell(spellId) then
+                    local chName = ns:GetSpellName(spellId)
+                    local chBase = GetBaseTickPeriod(chName, true)
+                    ST.isChannelingAoE = true
+                    ST.channelSchool = GuessSpellSchool(spellId)
+                    ST.channelAoECd = math.max(0.45, chBase * GetPlayerHasteMult() * 0.65)
+                    ST.channelAoEUnits = {}
+                else
+                    ST.isChannelingAoE = false
+                    ST.channelSchool = nil
+                    ST.channelAoEUnits = {}
+                end
                 -- 引导暗影技能（如折磨/吸取生命/精神鞭笞）同步续期永久腐蚀术/暗言术：痛！
                 RefreshLinkedDotsOnCast(spellId, explicitGuid, now)
                 RegisterDotOrChannelSlot(spellId, true, explicitGuid)
@@ -2726,6 +2761,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         if not ns:IsSecret(unit) and unit == "player" then
             ST.isChannelingDmg = false
             ST.channelSpellId = nil
+            ST.isChannelingAoE = false
+            ST.channelSchool = nil
+            ST.channelAoEUnits = {}
             -- 保留 0.18s 接住尾跳（如折磨 6/6），随后立即销毁所有引导槽位，绝不残留污染后续 DoT！
             StopAllChannelSlots()
         end
