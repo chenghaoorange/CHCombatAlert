@@ -391,6 +391,8 @@ function ns:InitOptions()
     CreateCheck(p1, "暴击附加感叹号(!)", "critMark",        174, -266)
     CreateCheck(p1, "显示小地图按钮",   "minimap.show",     348, -266, function() if ns.UpdateMinimapButton then ns:UpdateMinimapButton() end end)
 
+    CreateCheck(p1, "血条旁连击点数(贼/猫)", "showComboPoints", 4, -290, function() if ns.UpdateComboPoints then ns:UpdateComboPoints() end end)
+
     -- 6 个精细分项滑块
     CreateSlider(p1, "基础字号",   "fontSize",    16,  56,  1,    8,   -312, 224, function(v) return v .. " px" end, function()
         if gsSlider and gsSlider.valText then

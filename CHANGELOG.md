@@ -1,5 +1,14 @@
 # 更新日志 (Changelog)
 
+## v2.10.0 (2027-01-01)
+
+### 新增：盗贼 / 德鲁伊猎豹形态目标血条旁连击点数
+- **新增（[ComboPoints.lua](file:///E:/aiwow/CHCombatAlert/ComboPoints.lua)）**：
+  - 仅对 **盗贼** 与 **德鲁伊猎豹形态** 激活（切回熊/人/旅行形态自动隐藏，其他职业零开销）；
+  - 纯事件驱动（零常驻 `OnUpdate`），直连当前敌对目标血条 `healthBar` 右侧显眼处；
+  - 5 颗渐亮高对比度能量点（金黄 → 炽橙 → 5 星满星赤红）+ 右侧大号数字（满星放大高亮），无 `Backdrop` 方框，100% 遵守 Secret Value 沙箱安全规范。
+- **配置（[Config.lua](file:///E:/aiwow/CHCombatAlert/Config.lua)、[Options.lua](file:///E:/aiwow/CHCombatAlert/Options.lua)）**：新增 **`血条旁连击点数(贼/猫)`** 开关（默认开启）。
+
 ## v2.9.35 (2026-12-31)
 
 ### 修复恶魔耐力 / 邪甲术等回血被误标为生命虹吸图标

@@ -4,7 +4,7 @@
 
 local ADDON_NAME, ns = ...
 ns.addonName = ADDON_NAME
-ns.version = "2.9.35"
+ns.version = "2.10.0"
 ns.DB_VERSION = 24
 
 -- 默认颜色表（RGBA：经过明度与对比度精调的现代奇幻高辨识度色板，暗背景通透不闷、亮背景雪地沙漠锐利不刺眼）
@@ -212,6 +212,7 @@ ns.Defaults = {
     maxPopupPct      = 62,         -- 最高弹出位置上限（屏幕高度百分比 45%~85%，默认 62%，血条超过此高度时统一从该高度线向上弹出）
 
     showIcons        = true,
+    showComboPoints  = true,       -- 盗贼/德鲁伊猎豹形态在当前目标血条右侧显眼处显示连击点数
     showPetDamage    = true,
     filterOthers     = true,
     showSchoolColors = true,       -- 默认开启法术系别配色（火焰橙/冰霜蓝/自然绿/暗影紫/神圣金，视觉质感大幅提升！）
