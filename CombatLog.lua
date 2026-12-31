@@ -48,6 +48,11 @@ local ST = {
     lastWordSpellAt           = 0,
     lastDirectHitSpellId      = nil,
     lastDirectHitSpellAt      = 0,
+    recentHitByGuid           = {},
+    lastHitItem               = nil,
+    lastHitAt                 = 0,
+    lastKillGuid              = nil,
+    lastKillAt                = 0,
 }
 
 local eventFrame = CreateFrame("Frame", "CHCombatAlert_CombatLogFrame")
@@ -2496,6 +2501,22 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                     ST.lastEmittedSwingItem = emittedItem
                     ST.lastEmittedSwingAt = now
                 end
+                if emittedItem then
+                    local hitGuid = SafeGetUnitGUID(unitTarget)
+                    ST.lastHitItem = emittedItem
+                    ST.lastHitAt = now
+                    if hitGuid then
+                        ST.recentHitByGuid[hitGuid] = { item = emittedItem, at = now }
+                        if SafeUnitCheck(UnitIsDead, unitTarget) == true
+                            and not (ST.lastKillGuid == hitGuid and (now - ST.lastKillAt) < 1.50)
+                            and ns.PromoteItemToKillingBlow
+                        then
+                            ST.lastKillGuid = hitGuid
+                            ST.lastKillAt = now
+                            ns:PromoteItemToKillingBlow(emittedItem)
+                        end
+                    end
+                end
                 Dbg(string.format("EMIT[%s] unit=%s dt=%s icon=%s crit=%s slots=%d",
                     matchTag,
                     tostring(unitTarget),
@@ -2722,6 +2743,7 @@ SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_INTERRUPTED")
 SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_CHANNEL_START")
 SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_CHANNEL_STOP")
 SafeRegisterEvent(eventFrame, "COMBAT_TEXT_UPDATE")
+SafeRegisterEvent(eventFrame, "PARTY_KILL")
 
 eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
     if event == "ADDON_LOADED" and arg1 == ns.addonName then
@@ -2772,6 +2794,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         ST.petChannelSpellId = nil
         ST.petChannelSchool = nil
         ST.petChannelUnits = {}
+        ST.recentHitByGuid = {}
+        ST.lastHitItem = nil
+        ST.lastHitAt = 0
         ST.burstHitUnits = {}
         -- 脱战自动清理已过期的怪物 DoT 追踪表与施法目标缓存，避免长时间副本/刷怪内存累积与全表遍历开销
         for guid, entry in pairs(knownDotTargets) do
@@ -2977,5 +3002,24 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         swingAvailable = true
     elseif event == "COMBAT_TEXT_UPDATE" then
         OnCombatTextUpdate(arg1)
+    elseif event == "PARTY_KILL" then
+        -- 玩家本人或宠物完成击杀：将该目标最后一击伤害延长停留并显示“最后一击”！
+        local attackerGuid, targetGuid = arg1, arg2
+        if not ns:IsSecret(attackerGuid) and not ns:IsSecret(targetGuid) and targetGuid then
+            local myGuid = SafeGetUnitGUID("player")
+            local petGuid = SafeGetUnitGUID("pet")
+            if (myGuid and attackerGuid == myGuid) or (petGuid and attackerGuid == petGuid) then
+                local now = GetTime()
+                if not (ST.lastKillGuid == targetGuid and (now - ST.lastKillAt) < 1.50) then
+                    local rec = ST.recentHitByGuid[targetGuid]
+                    local killItem = (rec and (now - rec.at) <= 0.90 and rec.item) or ((ST.lastHitItem and (now - ST.lastHitAt) <= 0.55) and ST.lastHitItem or nil)
+                    if killItem and ns.PromoteItemToKillingBlow and ns:PromoteItemToKillingBlow(killItem) then
+                        ST.lastKillGuid = targetGuid
+                        ST.lastKillAt = now
+                        ST.recentHitByGuid[targetGuid] = nil
+                    end
+                end
+            end
+        end
     end
 end)

@@ -350,6 +350,13 @@ local function AcquireItem(parentFrame)
     text:SetJustifyV("MIDDLE")
     item.text = text
 
+    local killTag = item:CreateFontString(nil, "OVERLAY")
+    killTag:SetFont(STANDARD_TEXT_FONT, 14, "OUTLINE")
+    killTag:SetJustifyH("CENTER")
+    killTag:SetJustifyV("MIDDLE")
+    killTag:Hide()
+    item.killTag = killTag
+
     return item
 end
 
@@ -363,6 +370,11 @@ local function ReleaseItem(item)
     item.text:SetAlpha(1)
     item.icon:SetAlpha(1)
     item.iconBorder:SetAlpha(1)
+    if item.killTag then
+        item.killTag:SetText("")
+        item.killTag:Hide()
+    end
+    item.isKillingBlow = false
     item.isSecret = false
     item.isWord = false
     item.isStream = false
@@ -588,7 +600,7 @@ local function StepItemVisuals(item, progress, baseAlpha)
         item:SetScale(animScale)
     end
 
-    local fadeStart = (item.isCrit and item.critStyle == "sticky") and 0.72 or 0.66
+    local fadeStart = item.isKillingBlow and 0.78 or (item.isCrit and 0.72 or 0.66)
     local alpha = 1.0
     if progress < 0.055 then
         alpha = progress / 0.055
@@ -1139,8 +1151,9 @@ function ns:AddMessage(opts)
         iconBoost = iconBoost * opts.iconScale
     end
 
-    if opts.isCrit and critStyle == "sticky" then
-        densityDurMult = densityDurMult * 1.18
+    if opts.isCrit then
+        -- 暴击数字停留时间微延，醒目易读且不拥堵
+        densityDurMult = densityDurMult * ((critStyle == "sticky") and 1.28 or 1.20)
     end
     if opts.isDot then
         -- DoT 跳字频率较低，略微延长停留时间以便阅读
@@ -1315,6 +1328,24 @@ function ns:UpgradeItemToDirectSkill(item, newIcon)
         item.iconBorder:Show()
     end
     LayoutItem(item, renderFontSize)
+    return true
+end
+
+-- 将刚发出的击杀那一击热升级为【最后一击】：延长停留时间并在数字正上方显示金黄色“最后一击”标签（零触摸 Secret Value！）
+function ns:PromoteItemToKillingBlow(item)
+    if not item or not item:IsShown() or item.isKillingBlow or item.isWord then return false end
+    item.isKillingBlow = true
+    item.duration = math.max((item.duration or 1.38) * 1.45, (item.elapsed or 0) + 1.65)
+    item.alphaMult = 1.00
+    if item.killTag then
+        local tagSize = math.max(13, math.floor((item.baseFontSize or 36) * 0.42 + 0.5))
+        item.killTag:SetFont((ns.db and ns.db.fontFace) or STANDARD_TEXT_FONT, tagSize, "OUTLINE")
+        item.killTag:SetTextColor(1.00, 0.84, 0.25, 1.00)
+        item.killTag:SetText("最后一击")
+        item.killTag:ClearAllPoints()
+        item.killTag:SetPoint("BOTTOM", item.text, "TOP", 0, 2)
+        item.killTag:Show()
+    end
     return true
 end
 

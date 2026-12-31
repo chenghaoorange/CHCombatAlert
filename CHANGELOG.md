@@ -1,5 +1,14 @@
 # 更新日志 (Changelog)
 
+## v2.9.32 (2026-12-31)
+
+### 暴击停留时间微延 + 击杀【最后一击】延长停留与标签提示
+- **优化（[Engine.lua](file:///E:/aiwow/CHCombatAlert/Engine.lua)）**：
+  - 所有暴击风格统一延长停留时间（普通暴击 `×1.20`，`sticky` 暴击 `×1.28`），并延后淡出起点至 `0.72`；
+  - 新增 `ns:PromoteItemToKillingBlow(item)` 与对象池复用的 `item.killTag` 无框金黄色文字层（零触摸 Secret Value），可将击杀那一击延长停留至约 `×1.45`（且至少再停留 `1.65s`），淡出起点延至 `0.78`，并在伤害数字正上方显示醒目的 **`最后一击`**。
+- **联动（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）**：
+  - 注册原生 `PARTY_KILL` 事件（非 CLEU）并在 `UNIT_COMBAT` 结算目标死亡时兜底，精准识别玩家本人或宠物完成的最后一击并触发热升级，不抢队友击杀。
+
 ## v2.9.31 (2026-12-31)
 
 ### 修复奴役恶魔 / 宠物引导 AoE（火焰之雨等）伤害漏显
