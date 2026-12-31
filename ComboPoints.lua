@@ -14,7 +14,13 @@ local MAX_DOTS = 5
 
 local isRogue = false
 local isDruid = false
-local _, classToken = UnitClass and UnitClass("player") or nil, nil
+local classToken = nil
+if UnitClass then
+    local _, ct = UnitClass("player")
+    if not ns:IsSecret(ct) then
+        classToken = ct
+    end
+end
 if classToken == "ROGUE" then
     isRogue = true
 elseif classToken == "DRUID" then
@@ -204,7 +210,8 @@ function ns:UpdateComboPoints()
     countText:SetText(tostring(cp))
 
     frame:ClearAllPoints()
-    frame:SetPoint("LEFT", bar, "RIGHT", 10, 0)
+    -- 向右留出 28px 间距，避开怪物血条右侧的等级圆框（如 [55]），清爽显眼不遮挡！
+    frame:SetPoint("LEFT", bar, "RIGHT", 28, 0)
     frame:Show()
 end
 
@@ -220,6 +227,7 @@ if isRogue or isDruid then
     SafeReg("PLAYER_REGEN_ENABLED")
     SafeReg("UNIT_POWER_UPDATE")
     SafeReg("UNIT_POWER_FREQUENT")
+    SafeReg("UNIT_COMBO_POINTS")
     SafeReg("NAME_PLATE_UNIT_ADDED")
     SafeReg("NAME_PLATE_UNIT_REMOVED")
     if isDruid then
@@ -227,7 +235,7 @@ if isRogue or isDruid then
     end
 
     evFrame:SetScript("OnEvent", function(_, event, arg1)
-        if event == "UNIT_POWER_UPDATE" or event == "UNIT_POWER_FREQUENT" then
+        if event == "UNIT_POWER_UPDATE" or event == "UNIT_POWER_FREQUENT" or event == "UNIT_COMBO_POINTS" then
             if ns:IsSecret(arg1) or arg1 ~= "player" then return end
         end
         ns:UpdateComboPoints()

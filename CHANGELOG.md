@@ -1,5 +1,13 @@
 # 更新日志 (Changelog)
 
+## v2.10.1 (2027-01-01)
+
+### 修复连击点数因职业判定截断未显示
+- **修复（[ComboPoints.lua](file:///E:/aiwow/CHCombatAlert/ComboPoints.lua)）**：
+  - 修复 `UnitClass and UnitClass("player") or nil, nil` 多返回值被 Lua 截断导致 `classToken` 为 `nil`、整个模块未注册事件的 bug；
+  - 新增注册经典服原生 `UNIT_COMBO_POINTS` 事件双保险；
+  - 右侧锚点间距由 `10px` 调整为 `28px`，避开怪物血条右侧的等级圆框。
+
 ## v2.10.0 (2027-01-01)
 
 ### 新增：盗贼 / 德鲁伊猎豹形态目标血条旁连击点数
