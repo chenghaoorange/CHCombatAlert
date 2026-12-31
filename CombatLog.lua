@@ -26,6 +26,11 @@ local ST = {
     lastOutgoingEmit          = 0,
     lastPetSpellId            = nil,
     lastPetSpellTime          = 0,
+    petChannelSpellId         = nil,
+    petChannelSchool          = nil,
+    petChannelCd              = 0.65,
+    petChannelUnits           = {},
+    lastPetChannelPollAt      = 0,
     lastPlayerHitTakenAt      = 0,
     lastSelfLeechHealTime     = 0,
     lastSpellBurstId          = nil,
@@ -1543,6 +1548,24 @@ local function BeginChannelState(spellId, now)
 end
 ST.beginChannelState = BeginChannelState
 
+-- 宠物引导/群体技能状态管理（如术士奴役恶魔/地狱火/末日守卫施放的【火焰之雨】/【地狱烈焰】/【暴风雪】）
+local function BeginPetChannelState(spellId, now)
+    if not spellId or ns:IsSecret(spellId) then return end
+    if IsNonDamageSpell(spellId, true) and not IsAoESpell(spellId) then return end
+    local chName = ns:GetSpellName(spellId)
+    local chBase = GetBaseTickPeriod(chName, true)
+    ST.petChannelSpellId = spellId
+    ST.petChannelSchool = GuessSpellSchool(spellId)
+    ST.petChannelCd = math.max(0.45, chBase * 0.65)
+    ST.petChannelUnits = {}
+    Dbg(string.format("PET_CH_ON id=%s name=%s school=%s cd=%.2f",
+        tostring(spellId),
+        ns:IsSecret(chName) and "SECRET" or tostring(chName),
+        tostring(ST.petChannelSchool),
+        ST.petChannelCd))
+end
+ST.beginPetChannelState = BeginPetChannelState
+
 -- 将直伤攻击技能压入飞行等待队列（最多保留 3 条，防止暗影箭在空中飞时接瞬发技能互相顶掉！）
 local function PushDirectSpell(spellId)
     if not spellId or ns:IsSecret(spellId) then return end
@@ -2208,7 +2231,21 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                 local hasChannelAoE = (ST.isChannelingAoE and ST.channelSpellId
                     and ((not isDmgTypeKnown) or (ST.channelSchool == nil) or (ST.channelSchool == damageType))
                     and ((not ST.channelAoEUnits[unitKey]) or now >= ST.channelAoEUnits[unitKey]))
-                local hasAnyCandidate = hasPendingDirect or hasOwnBurst or hasAoEPass or hasOwnSwing or hasOwnPet or hasReadyDotSlot or hasMeleeProc or hasChannelAoE
+                -- 宠物引导/群体技能实时兜底（如奴役恶魔放火焰之雨时漏发 CHANNEL_START）
+                if ns.db.showPetDamage and (not ST.petChannelSpellId) and UnitChannelInfo and (now - ST.lastPetChannelPollAt) >= 0.25 then
+                    ST.lastPetChannelPollAt = now
+                    local okPCh, pChName, _, _, _, _, _, _, pChSid = pcall(UnitChannelInfo, "pet")
+                    if okPCh and pChName and (not ns:IsSecret(pChName)) and type(pChName) == "string" then
+                        local validSid = (pChSid and not ns:IsSecret(pChSid) and type(pChSid) == "number") and pChSid or nil
+                        if validSid and (IsAoESpell(validSid) or IsChannelSpellName(pChName)) and ST.beginPetChannelState then
+                            ST.beginPetChannelState(validSid, now)
+                        end
+                    end
+                end
+                local hasPetChannel = (ns.db.showPetDamage and ST.petChannelSpellId
+                    and ((not isDmgTypeKnown) or (ST.petChannelSchool == nil) or (ST.petChannelSchool == damageType))
+                    and ((not ST.petChannelUnits[unitKey]) or now >= ST.petChannelUnits[unitKey]))
+                local hasAnyCandidate = hasPendingDirect or hasOwnBurst or hasAoEPass or hasOwnSwing or hasOwnPet or hasReadyDotSlot or hasMeleeProc or hasChannelAoE or hasPetChannel
 
                 if inCombat == false and not hasAnyCandidate then
                     return
@@ -2342,6 +2379,16 @@ local function OnUnitCombat(unitTarget, action, descriptor, amount, damageType)
                         iconScale = 0.86
                         alphaMult = 0.92
                         matchTag = "PET_SPELL"
+                    elseif hasPetChannel then
+                        -- 5.5 宠物/奴役恶魔引导与群体技能持续跳字（如荒野吸魔者/地狱火放的火焰之雨！）
+                        icon = ns:GetSpellIcon(ST.petChannelSpellId) or icon
+                        ST.petChannelUnits[unitKey] = now + ST.petChannelCd
+                        isPet = true
+                        isStream = true
+                        fontScale = 0.82
+                        iconScale = 0.86
+                        alphaMult = 0.92
+                        matchTag = "PET_CH"
                     elseif hasAoEPass and (not ST.burstHitUnits[unitKey]) then
                         -- 6. AoE 同帧副目标兜底
                         icon = (ST.lastSpellBurstId and ns:GetSpellIcon(ST.lastSpellBurstId)) or ns:GetAutoAttackIcon()
@@ -2722,6 +2769,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         ST.isChannelingAoE = false
         ST.channelSchool = nil
         ST.channelAoEUnits = {}
+        ST.petChannelSpellId = nil
+        ST.petChannelSchool = nil
+        ST.petChannelUnits = {}
         ST.burstHitUnits = {}
         -- 脱战自动清理已过期的怪物 DoT 追踪表与施法目标缓存，避免长时间副本/刷怪内存累积与全表遍历开销
         for guid, entry in pairs(knownDotTargets) do
@@ -2789,28 +2839,38 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         end
     elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
         local unit, _, spellId = arg1, arg2, arg3
-        if not ns:IsSecret(unit) and unit == "player" and not ns:IsSecret(spellId) and spellId then
+        if not ns:IsSecret(unit) and not ns:IsSecret(spellId) and spellId then
             local now = GetTime()
-            local isAoECh = IsAoESpell(spellId)
-            if not IsHealingSpell(spellId) and (isAoECh or not IsSelfTargetedNonAoECast(spellId, now)) and (isAoECh or not IsNonDamageSpell(spellId)) then
-                local sentInfo = recentSentTargets[spellId]
-                local explicitGuid = (sentInfo and (now - sentInfo.time) <= 2.0 and sentInfo.guid) or nil
-                ST.beginChannelState(spellId, now)
-                -- 引导暗影技能（如折磨/吸取生命/精神鞭笞）同步续期永久腐蚀术/暗言术：痛！
-                RefreshLinkedDotsOnCast(spellId, explicitGuid, now)
-                RegisterDotOrChannelSlot(spellId, true, explicitGuid)
+            if unit == "player" then
+                local isAoECh = IsAoESpell(spellId)
+                if not IsHealingSpell(spellId) and (isAoECh or not IsSelfTargetedNonAoECast(spellId, now)) and (isAoECh or not IsNonDamageSpell(spellId)) then
+                    local sentInfo = recentSentTargets[spellId]
+                    local explicitGuid = (sentInfo and (now - sentInfo.time) <= 2.0 and sentInfo.guid) or nil
+                    ST.beginChannelState(spellId, now)
+                    -- 引导暗影技能（如折磨/吸取生命/精神鞭笞）同步续期永久腐蚀术/暗言术：痛！
+                    RefreshLinkedDotsOnCast(spellId, explicitGuid, now)
+                    RegisterDotOrChannelSlot(spellId, true, explicitGuid)
+                end
+            elseif unit == "pet" and ns.db and ns.db.showPetDamage then
+                ST.beginPetChannelState(spellId, now)
             end
         end
     elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" then
         local unit = arg1
-        if not ns:IsSecret(unit) and unit == "player" then
-            ST.isChannelingDmg = false
-            ST.channelSpellId = nil
-            ST.isChannelingAoE = false
-            ST.channelSchool = nil
-            ST.channelAoEUnits = {}
-            -- 保留 0.18s 接住尾跳（如折磨 6/6），随后立即销毁所有引导槽位，绝不残留污染后续 DoT！
-            StopAllChannelSlots()
+        if not ns:IsSecret(unit) then
+            if unit == "player" then
+                ST.isChannelingDmg = false
+                ST.channelSpellId = nil
+                ST.isChannelingAoE = false
+                ST.channelSchool = nil
+                ST.channelAoEUnits = {}
+                -- 保留 0.18s 接住尾跳（如折磨 6/6），随后立即销毁所有引导槽位，绝不残留污染后续 DoT！
+                StopAllChannelSlots()
+            elseif unit == "pet" then
+                ST.petChannelSpellId = nil
+                ST.petChannelSchool = nil
+                ST.petChannelUnits = {}
+            end
         end
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         local unit, _, spellId = arg1, arg2, arg3
@@ -2902,9 +2962,13 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                     ns:TrackSpellCooldown(spellId)
                 end
             elseif unit == "pet" then
-                if not IsNonDamageSpell(spellId, true) then
+                if not IsNonDamageSpell(spellId, true) or IsAoESpell(spellId) then
+                    local now = GetTime()
                     ST.lastPetSpellId = spellId
-                    ST.lastPetSpellTime = GetTime()
+                    ST.lastPetSpellTime = now
+                    if ns.db and ns.db.showPetDamage and (IsAoESpell(spellId) or IsChannelSpell(spellId)) then
+                        ST.beginPetChannelState(spellId, now)
+                    end
                 end
             end
         end

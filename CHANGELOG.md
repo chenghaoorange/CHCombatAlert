@@ -1,5 +1,12 @@
 # 更新日志 (Changelog)
 
+## v2.9.31 (2026-12-31)
+
+### 修复奴役恶魔 / 宠物引导 AoE（火焰之雨等）伤害漏显
+- **修复（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）**：
+  - 此前仅监听了 `unit == "pet"` 的单次 `UNIT_SPELLCAST_SUCCEEDED`（且命中 1 次即清空 `ST.lastPetSpellId`），未监听宠物引导通道，导致奴役恶魔（如厄运之槌 **荒野吸魔者**）施放 **火焰之雨 / 地狱烈焰 / 暴风雪** 时只有首跳或完全漏显；
+  - 新增 `ST.beginPetChannelState` 独立宠物引导/群体广播通道（三入口：`CHANNEL_START`、`SUCCEEDED` 互补、`OnUnitCombat` 内 `0.25s` 节流的 `UnitChannelInfo("pet")` 实时兜底），按法术系别与单目标冷却放行宠物全部多目标引导伤害，并与玩家自身引导完全隔离互不顶掉。
+
 ## v2.9.30 (2026-12-31)
 
 ### 修复术士【末日灾祸 / 厄运诅咒】伤害不显示
