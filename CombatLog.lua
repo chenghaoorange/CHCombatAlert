@@ -33,6 +33,7 @@ local ST = {
     lastPetChannelPollAt      = 0,
     lastPlayerHitTakenAt      = 0,
     lastSelfLeechHealTime     = 0,
+    lastLeechDamageAt         = 0,
     lastSpellBurstId          = nil,
     lastSpellBurstTime        = 0,
     lastTargetHitCrit         = nil,
@@ -434,13 +435,19 @@ local function GetHoTTickInterval(name)
         return 1.0
     elseif name:find("野性成长", 1, true) or name:find("Wild Growth", 1, true) then
         return 1.0
+    elseif name:find("恶魔耐力", 1, true) or name:find("Fel Stamina", 1, true) then
+        return 4.0
+    elseif name:find("邪甲术", 1, true) or name:find("魔甲术", 1, true) or name:find("Fel Armor", 1, true) or name:find("Demon Armor", 1, true) then
+        return 5.0
     end
     return 3.0
 end
 
 local HOT_KEYWORDS = {
     "回春", "愈合", "恢复", "生命绽放", "野性成长", "狂暴回复", "宁静",
+    "恶魔耐力", "邪甲术", "魔甲术",
     "Rejuv", "Regrowth", "Renew", "Lifebloom", "Wild Growth", "Frenzied", "Tranquility",
+    "Fel Stamina", "Fel Armor", "Demon Armor",
 }
 
 local function IsHoTName(name)
@@ -1862,6 +1869,11 @@ local function PickActiveLeechIcon(now)
             return ns:GetSpellIcon(ST.channelSpellId)
         end
     end
+    -- 仅当刚刚（<= 0.25s）真实触发了吸血 DoT 伤害跳字时，才把本次回血贴上生命虹吸/噬灵瘟疫图标！
+    -- 彻底杜绝【恶魔耐力】/【邪甲术】等被动回血在生命虹吸挂着期间被误贴成生命虹吸图标！
+    if (now - (ST.lastLeechDamageAt or 0)) > 0.25 then
+        return nil
+    end
     local bestIcon = nil
     local bestScore = -999
     local function ScanMap(dotsMap)
@@ -1965,8 +1977,11 @@ local function ConsumeReadyDotSlot(unit, isSameAsTarget, damageType, isDmgTypeKn
         bestSlot.lastShownAt = now
         bestSlot.lastTrueTickAt = now
         bestSlot.nextReadyAt = now + bestSlot.tickPeriod
-        if bestSlot.isLeech and recentLeechHeal then
-            ST.lastSelfLeechHealTime = 0 -- 消费本次双生回血信号
+        if bestSlot.isLeech then
+            ST.lastLeechDamageAt = now
+            if recentLeechHeal then
+                ST.lastSelfLeechHealTime = 0 -- 消费本次双生回血信号
+            end
         end
         return bestSlot
     end

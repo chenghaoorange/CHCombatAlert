@@ -1,5 +1,12 @@
 # 更新日志 (Changelog)
 
+## v2.9.35 (2026-12-31)
+
+### 修复恶魔耐力 / 邪甲术等回血被误标为生命虹吸图标
+- **修复（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）**：
+  - 将 **`恶魔耐力`、`邪甲术`、`魔甲术`** 补齐进 `HOT_KEYWORDS` 与 `GetHoTTickInterval`，优先显示真实 Buff 图标；
+  - 收紧 `PickActiveLeechIcon` 同帧校验：非引导吸血期间，必须刚刚（`≤ 0.25s`）触发过吸血 DoT 伤害（`ST.lastLeechDamageAt`）才允许贴上生命虹吸图标，杜绝被动回血错配。
+
 ## v2.9.34 (2026-12-31)
 
 ### 调大非主要目标（副目标 AoE）字体大小
