@@ -600,7 +600,7 @@ local function StepItemVisuals(item, progress, baseAlpha)
         item:SetScale(animScale)
     end
 
-    local fadeStart = item.isKillingBlow and 0.78 or (item.isCrit and 0.72 or 0.66)
+    local fadeStart = item.isKillingBlow and 0.78 or (item.isCrit and 0.69 or 0.66)
     local alpha = 1.0
     if progress < 0.055 then
         alpha = progress / 0.055
@@ -1152,8 +1152,8 @@ function ns:AddMessage(opts)
     end
 
     if opts.isCrit then
-        -- 暴击数字停留时间微延，醒目易读且不拥堵
-        densityDurMult = densityDurMult * ((critStyle == "sticky") and 1.28 or 1.20)
+        -- 暴击数字停留时间仅比普通略微延长一点点（约 +0.11s~0.16s），轻盈不拖沓
+        densityDurMult = densityDurMult * ((critStyle == "sticky") and 1.12 or 1.08)
     end
     if opts.isDot then
         -- DoT 跳字频率较低，略微延长停留时间以便阅读
