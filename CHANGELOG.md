@@ -1,5 +1,12 @@
 # 更新日志 (Changelog)
 
+## v2.9.30 (2026-12-31)
+
+### 修复术士【末日灾祸 / 厄运诅咒】伤害不显示
+- **修复（[CombatLog.lua](file:///E:/aiwow/CHCombatAlert/CombatLog.lua)）**：
+  - 修复 `EnsureTargetDotsMap` 外层容器 `knownDotTargets[guid].expiresAt` 固定为 `34.0s` 导致 **末日灾祸 / 厄运诅咒** 还未等到 `60s` 触发就被提前回收的 bug，现同步保活 `70.0s`；
+  - 修复 `GetBaseTickPeriod` 未识别 `末日 / 厄运 / Doom` 导致其按普通 `3.0s` DoT 周期错误提前抢占暗影槽位的问题，现独立配置固定 `60.0s` 周期（`firstDelay=45.0s`, `tickPeriod=55.0s`, `duration=70.0s`）。
+
 ## v2.9.29 (2026-12-30)
 
 ### 彻底根治地狱烈焰及全部引导类 AoE 漏显问题

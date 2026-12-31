@@ -1469,6 +1469,11 @@ local function GetBaseTickPeriod(name, isChannel)
     if MatchKeywords(name, TWO_SEC_DOT_KEYWORDS) then
         return 2.00
     end
+    if name and not ns:IsSecret(name) and type(name) == "string"
+        and (name:find("厄运", 1, true) or name:find("末日", 1, true) or name:find("Doom", 1, true))
+    then
+        return 60.00
+    end
     return 3.00
 end
 
@@ -1586,7 +1591,7 @@ local function CancelPendingDirectSpell(spellId)
 end
 
 -- 获取或创建指定敌对目标（优先使用 SENT 锁定的目标 GUID，兼容 @mouseover/@focus 指向宏！）的独立技能跳字槽位表
-local function EnsureTargetDotsMap(now, explicitGuid)
+local function EnsureTargetDotsMap(now, explicitGuid, minDuration)
     local targetGuid = explicitGuid
     if not targetGuid then
         if SafeUnitCheck(UnitCanAttack, "player", "target") == false then
@@ -1594,13 +1599,14 @@ local function EnsureTargetDotsMap(now, explicitGuid)
         end
         targetGuid = SafeGetUnitGUID("target")
     end
+    local keepDur = math.max(DOT_ACTIVE_WINDOW, minDuration or DOT_ACTIVE_WINDOW)
     if targetGuid then
         local entry = knownDotTargets[targetGuid]
         if not entry then
-            entry = { expiresAt = now + DOT_ACTIVE_WINDOW, dots = {} }
+            entry = { expiresAt = now + keepDur, dots = {} }
             knownDotTargets[targetGuid] = entry
         else
-            entry.expiresAt = math.max(entry.expiresAt, now + DOT_ACTIVE_WINDOW)
+            entry.expiresAt = math.max(entry.expiresAt, now + keepDur)
         end
         if targetGuid == SafeGetUnitGUID("target") then
             activeTargetDots = entry.dots
@@ -1657,7 +1663,9 @@ local function RegisterDotOrChannelSlot(spellId, forceChannel, explicitGuid)
     local isChannel = (forceChannel == true) or IsChannelSpellName(name)
     if not isChannel and not IsDoTOrChannelSpell(spellId) then return end
 
-    local dotsMap = EnsureTargetDotsMap(GetTime(), explicitGuid)
+    local isDoomSpell = (not isChannel) and name and not ns:IsSecret(name) and type(name) == "string"
+        and (name:find("厄运", 1, true) or name:find("末日", 1, true) or name:find("Doom", 1, true))
+    local dotsMap = EnsureTargetDotsMap(GetTime(), explicitGuid, isDoomSpell and 70.0 or nil)
     if not dotsMap then return end
 
     local now = GetTime()
@@ -1670,7 +1678,7 @@ local function RegisterDotOrChannelSlot(spellId, forceChannel, explicitGuid)
     local dotSchool = isPhysicalDot and 1 or GuessSpellSchool(spellId)
     local hasteMult = GetPlayerHasteMult()
     local basePeriod = GetBaseTickPeriod(name, isChannel)
-    local truePeriod = math.max(0.30, basePeriod * hasteMult)
+    local truePeriod = isDoomSpell and 60.0 or math.max(0.30, basePeriod * hasteMult)
 
     -- 每个技能槽位独立的冷却周期（预留约 28%~34% 容差，保证急速与网络抖动下 100% 不漏真跳，同时团本严格限频！）
     local tickPeriod
@@ -1680,6 +1688,11 @@ local function RegisterDotOrChannelSlot(spellId, forceChannel, explicitGuid)
         tickPeriod = math.max(0.22, truePeriod * 0.66)
         firstDelay = 0.18
         duration   = 12.0
+    elseif isDoomSpell then
+        -- 末日灾祸/厄运诅咒为 60s 长延时单跳爆裂技能：外层容器与槽位同时保活 70s，绝不在第 34s 被提前回收！
+        tickPeriod = 55.0
+        firstDelay = 45.0
+        duration   = 70.0
     else
         tickPeriod = math.max(0.45, truePeriod * 0.72)
         if isPureDot then
@@ -1687,7 +1700,7 @@ local function RegisterDotOrChannelSlot(spellId, forceChannel, explicitGuid)
         else
             firstDelay = math.max(1.10, truePeriod * 0.62)
         end
-        duration = (name and not ns:IsSecret(name) and type(name) == "string" and (name:find("厄运", 1, true) or name:find("末日", 1, true) or name:find("Doom", 1, true))) and 65.0 or DOT_ACTIVE_WINDOW
+        duration = DOT_ACTIVE_WINDOW
     end
 
     local existing = dotsMap[spellId]
