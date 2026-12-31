@@ -1125,7 +1125,7 @@ function ns:AddMessage(opts)
         itemAlign = trajOpts._fountainAlign
     end
 
-    -- 主次目标双维分层：去除主目标 1.18x 冗余图标膨胀；次目标缩小(0.72x/0.64x)+柔和半透明+轻快消散
+    -- 主次目标双维分层：次目标仅比主目标小约一号字体(0.90x / 密集0.86x)，清晰大气又保持层次
     local densityScale = 1.0
     local densityDurMult = 1.0
     local iconBoost = 1.0
@@ -1134,13 +1134,13 @@ function ns:AddMessage(opts)
         if opts.isMainTarget == false then
             local activeCount = #list
             if activeCount >= 6 then
-                densityScale = 0.64
-                densityDurMult = 0.62
+                densityScale = 0.86
+                densityDurMult = 0.76
             else
-                densityScale = 0.72
-                densityDurMult = 0.74
+                densityScale = 0.90
+                densityDurMult = 0.84
             end
-            iconBoost = 0.88
+            iconBoost = 0.94
             alphaMult = alphaMult * (ns.db.offTargetAlpha or 0.78)
         else
             iconBoost = 1.00
@@ -1409,7 +1409,7 @@ function ns:AttachLivePreview(stageFrame)
         local effFont = (ns.GetEffectiveFontSize and ns:GetEffectiveFontSize()) or ((ns.db and ns.db.fontSize) or 36)
         local scaleMult = 0.50 -- 实时映射全局缩放到 196x112 预览舞台（从 50% 到 200% 均可直观看到大小变化）
         if s.isAuto then scaleMult = scaleMult * 0.80 end
-        if s.off then scaleMult = scaleMult * 0.74 end
+        if s.off then scaleMult = scaleMult * 0.90 end
 
         local item = AcquireItem(stageFrame)
         item.trackKey = "outgoing"
@@ -1422,7 +1422,7 @@ function ns:AttachLivePreview(stageFrame)
         item.critScale = math.min(1.46, ns.db.critScale or 1.50)
         item.critStyle = critStyle
         item.motionMode = motionMode
-        item.iconBoost = s.off and 0.88 or (s.isAuto and 0.84 or 1.00)
+        item.iconBoost = s.off and 0.94 or (s.isAuto and 0.84 or 1.00)
         item.alphaMult = s.off and (ns.db.offTargetAlpha or 0.78) or 1.0
         item.previewUnitScale = scaleMult
         item.baseFontSize = math.max(9, math.min(32, effFont * scaleMult))
